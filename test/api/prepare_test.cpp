@@ -7,6 +7,41 @@ static void checkTuple(koredb::processor::FlatTuple* tuple, const std::string& g
     ASSERT_STREQ(tuple->toString().c_str(), groundTruth.c_str());
 }
 
+TEST_F(ApiTest, RepeatedQueriesRebindAfterWritesAndSchemaChanges) {
+    const auto lookup = "MATCH (n:Recent {id: 1}) RETURN n.value";
+    auto checkValue = [&](const std::string& expected) {
+        auto result = conn->query(lookup);
+        ASSERT_TRUE(result->isSuccess()) << result->getErrorMessage();
+        ASSERT_TRUE(result->hasNext());
+        ASSERT_EQ(result->getNext()->getValue(0)->toString(), expected);
+        ASSERT_FALSE(result->hasNext());
+    };
+    ASSERT_TRUE(conn->query("CREATE NODE TABLE Recent(id INT64, value INT64, PRIMARY KEY(id))")
+            ->isSuccess());
+    ASSERT_TRUE(conn->query("CREATE (:Recent {id:1, value:42})")->isSuccess());
+    checkValue("42");
+    const auto update = "MATCH (n:Recent {id:1}) SET n.value = n.value + 1";
+    ASSERT_TRUE(conn->query(update)->isSuccess());
+    checkValue("43");
+    ASSERT_TRUE(conn->query("BEGIN TRANSACTION")->isSuccess());
+    ASSERT_TRUE(conn->query(update)->isSuccess());
+    checkValue("44");
+    ASSERT_TRUE(conn->query("ROLLBACK")->isSuccess());
+    checkValue("43");
+    ASSERT_TRUE(conn->query("DROP TABLE Recent")->isSuccess());
+    ASSERT_FALSE(conn->query(lookup)->isSuccess());
+    ASSERT_TRUE(conn->query("CREATE NODE TABLE Recent(id INT64, value STRING, PRIMARY KEY(id))")
+            ->isSuccess());
+    ASSERT_TRUE(conn->query("CREATE (:Recent {id:1, value:'new'})")->isSuccess());
+    checkValue("new");
+    for (auto i = 0; i < 20; ++i) {
+        auto result = conn->query("RETURN " + std::to_string(i));
+        ASSERT_TRUE(result->isSuccess());
+        ASSERT_EQ(result->getNext()->getValue(0)->getValue<int64_t>(), i);
+    }
+    checkValue("new");
+}
+
 TEST_F(ApiTest, issueTest1) {
     conn->query("CREATE NODE TABLE T(id SERIAL, name STRING, PRIMARY KEY(id));");
     conn->query("CREATE (t:T {name: \"foo\"});");

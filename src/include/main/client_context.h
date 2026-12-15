@@ -4,6 +4,8 @@
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <utility>
+#include <vector>
 
 #include "common/timer.h"
 #include "common/types/value/value.h"
@@ -226,7 +228,8 @@ private:
     };
     void validateTransaction(bool readOnly, bool requireTransaction) const;
 
-    std::vector<std::shared_ptr<parser::Statement>> parseQuery(std::string_view query);
+    std::vector<std::shared_ptr<parser::Statement>> parseQuery(std::string_view query,
+        bool reuseParsedQuery = false);
 
     struct PrepareResult {
         std::unique_ptr<PreparedStatement> preparedStatement;
@@ -290,6 +293,9 @@ private:
     // Whether the transaction should be rolled back on destruction. If the parent database is
     // closed, the rollback should be prevented or it will SEGFAULT.
     bool preventTransactionRollbackOnDestruction = false;
+    // Connection-local syntax trees only. Each execution still binds and plans against
+    // the current transaction. The connection mutex protects this bounded FIFO.
+    std::vector<std::pair<std::string, std::shared_ptr<parser::Statement>>> parsedQueries;
 };
 
 } // namespace main

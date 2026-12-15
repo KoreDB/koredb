@@ -435,7 +435,7 @@ std::unique_ptr<QueryResult> ClientContext::queryNoLock(std::string_view query,
     std::optional<uint64_t> queryID) {
     auto parsedStatements = std::vector<std::shared_ptr<Statement>>();
     try {
-        parsedStatements = parseQuery(query);
+        parsedStatements = parseQuery(query, true /* reuseParsedQuery */);
     } catch (std::exception& exception) {
         return QueryResult::getQueryResultWithError(exception.what());
     }
@@ -478,14 +478,30 @@ std::unique_ptr<QueryResult> ClientContext::queryNoLock(std::string_view query,
     return queryResult;
 }
 
-std::vector<std::shared_ptr<Statement>> ClientContext::parseQuery(std::string_view query) {
+std::vector<std::shared_ptr<Statement>> ClientContext::parseQuery(std::string_view query,
+    bool reuseParsedQuery) {
     if (query.empty()) {
         throw ConnectionException("Query is empty.");
+    }
+    // Retain only short, ordinary queries. Transformer extensions may interpret the
+    // same text differently, and prepared statements have their own lifetime.
+    constexpr size_t MAX_QUERY_BYTES = 256;
+    constexpr size_t MAX_ENTRIES = 8;
+    auto transformers = localDatabase->getTransformerExtensions();
+    const bool cacheable =
+        reuseParsedQuery && query.size() <= MAX_QUERY_BYTES && transformers.empty();
+    if (cacheable) {
+        for (const auto& [text, statement] : parsedQueries) {
+            if (text == query) {
+                statement->setParsingTime(0);
+                return {statement};
+            }
+        }
     }
     std::vector<std::shared_ptr<Statement>> statements;
     auto parserTimer = TimeMetric(true /*enable*/);
     parserTimer.start();
-    auto parsedStatements = Parser::parseQuery(query, localDatabase->getTransformerExtensions());
+    auto parsedStatements = Parser::parseQuery(query, std::move(transformers));
     parserTimer.stop();
     const auto avgParsingTime = parserTimer.getElapsedTimeMS() / parsedStatements.size() / 1.0;
     StandaloneCallRewriter standaloneCallAnalyzer{this, parsedStatements.size() == 1};
@@ -493,6 +509,13 @@ std::vector<std::shared_ptr<Statement>> ClientContext::parseQuery(std::string_vi
         auto rewriteQuery = standaloneCallAnalyzer.getRewriteQuery(*parsedStatements[i]);
         if (rewriteQuery.empty()) {
             parsedStatements[i]->setParsingTime(avgParsingTime);
+            if (cacheable && parsedStatements.size() == 1 &&
+                parsedStatements[i]->getStatementType() == StatementType::QUERY) {
+                if (parsedQueries.size() == MAX_ENTRIES) {
+                    parsedQueries.erase(parsedQueries.begin());
+                }
+                parsedQueries.emplace_back(query, parsedStatements[i]);
+            }
             statements.push_back(std::move(parsedStatements[i]));
         } else {
             parserTimer.start();
