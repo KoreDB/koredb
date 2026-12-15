@@ -22,8 +22,8 @@ public:
 
     offset_vec_t collectMaskedNodes(uint64_t size) const override;
 
-    // include&exclude
-    offset_vec_t range(uint32_t start, uint32_t end) override;
+    // Half-open range [start, end).
+    offset_vec_t range(offset_t start, offset_t end) override;
 
     std::shared_ptr<roaring::Roaring> roaring;
 };
@@ -44,8 +44,8 @@ public:
 
     offset_vec_t collectMaskedNodes(uint64_t size) const override;
 
-    // include&exclude
-    offset_vec_t range(uint32_t start, uint32_t end) override;
+    // Half-open range [start, end).
+    offset_vec_t range(offset_t start, offset_t end) override;
 
     std::shared_ptr<roaring::Roaring64Map> roaring;
 };

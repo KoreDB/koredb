@@ -210,11 +210,11 @@ bool NodeTableScanState::scanNext(Transaction* transaction) {
     if (source == TableScanSource::UNCOMMITTED) {
         nodeGroupStartOffset = transaction->getUncommittedOffset(tableID, nodeGroupStartOffset);
     }
-    for (auto i = 0u; i < scanResult.numRows; i++) {
+    outState->getSelVector().forEach([&](sel_t i) {
         auto& nodeID = nodeIDVector->getValue<nodeID_t>(i);
         nodeID.tableID = tableID;
         nodeID.offset = nodeGroupStartOffset + scanResult.startRow + i;
-    }
+    });
     return true;
 }
 

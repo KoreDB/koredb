@@ -17,8 +17,8 @@ public:
 
     virtual bool isMasked(offset_t startNodeOffset) = 0;
 
-    // include&exclude
-    virtual offset_vec_t range(uint32_t start, uint32_t end) = 0;
+    // Half-open range [start, end).
+    virtual offset_vec_t range(offset_t start, offset_t end) = 0;
 
     virtual uint64_t getNumMaskedNodes() const = 0;
 

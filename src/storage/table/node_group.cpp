@@ -137,35 +137,6 @@ void NodeGroup::initializeScanState(const Transaction*, const UniqLock& lock,
     initializeScanStateForChunkedGroup(state, firstChunkedGroup);
 }
 
-void applySemiMaskFilter(const TableScanState& state, row_idx_t numRowsToScan,
-    SelectionVector& selVector) {
-    auto& nodeGroupScanState = *state.nodeGroupScanState;
-    const auto startNodeOffset = nodeGroupScanState.nextRowToScan +
-                                 StorageUtils::getStartOffsetOfNodeGroup(state.nodeGroupIdx);
-    const auto endNodeOffset = startNodeOffset + numRowsToScan;
-    const auto& arr = state.semiMask->range(startNodeOffset, endNodeOffset);
-    if (arr.empty()) {
-        selVector.setSelSize(0);
-    } else {
-        auto stat = selVector.getMutableBuffer();
-        uint64_t numSelectedValues = 0;
-        size_t i = 0, j = 0;
-        while (i < numRowsToScan && j < arr.size()) {
-            auto temp = arr[j] - startNodeOffset;
-            if (selVector[i] < temp) {
-                ++i;
-            } else if (selVector[i] > temp) {
-                ++j;
-            } else {
-                stat[numSelectedValues++] = temp;
-                ++i;
-                ++j;
-            }
-        }
-        selVector.setToFiltered(numSelectedValues);
-    }
-}
-
 NodeGroupScanResult NodeGroup::scan(const Transaction* transaction, TableScanState& state) const {
     // TODO(Guodong): Move the locked part of figuring out the chunked group to initScan.
     const auto lock = chunkedGroups.lock();
@@ -189,15 +160,6 @@ NodeGroupScanResult NodeGroup::scan(const Transaction* transaction, TableScanSta
         nodeGroupScanState.nextRowToScan - chunkedGroupToScan.getStartRowIdx();
     const auto numRowsToScan =
         std::min(chunkedGroupToScan.getNumRows() - rowIdxInChunkToScan, DEFAULT_VECTOR_CAPACITY);
-    bool enableSemiMask =
-        state.source == TableScanSource::COMMITTED && state.semiMask && state.semiMask->isEnabled();
-    if (enableSemiMask) {
-        applySemiMaskFilter(state, numRowsToScan, state.outState->getSelVectorUnsafe());
-        if (state.outState->getSelVector().getSelSize() == 0) {
-            state.nodeGroupScanState->nextRowToScan += numRowsToScan;
-            return NodeGroupScanResult{nodeGroupScanState.nextRowToScan, 0};
-        }
-    }
     chunkedGroupToScan.scan(transaction, state, nodeGroupScanState, rowIdxInChunkToScan,
         numRowsToScan);
     const auto startRow = nodeGroupScanState.nextRowToScan;
@@ -207,16 +169,7 @@ NodeGroupScanResult NodeGroup::scan(const Transaction* transaction, TableScanSta
 
 NodeGroupScanResult NodeGroup::scan(Transaction* transaction, TableScanState& state,
     offset_t startOffsetInGroup, offset_t numRowsToScan) const {
-    bool enableSemiMask =
-        state.source == TableScanSource::COMMITTED && state.semiMask && state.semiMask->isEnabled();
-    if (enableSemiMask) {
-        applySemiMaskFilter(state, numRowsToScan, state.outState->getSelVectorUnsafe());
-        if (state.outState->getSelVector().getSelSize() == 0) {
-            state.nodeGroupScanState->nextRowToScan += numRowsToScan;
-            return NodeGroupScanResult{state.nodeGroupScanState->nextRowToScan, 0};
-        }
-    }
-    if (state.outputVectors.size() == 0) {
+    if (state.outputVectors.empty() && !(state.semiMask && state.semiMask->isEnabled())) {
         KU_ASSERT(scanInternal(chunkedGroups.lock(), transaction, state, startOffsetInGroup,
                       numRowsToScan) == NodeGroupScanResult(startOffsetInGroup, numRowsToScan));
         return NodeGroupScanResult{startOffsetInGroup, numRowsToScan};

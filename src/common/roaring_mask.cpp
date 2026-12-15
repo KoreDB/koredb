@@ -17,9 +17,12 @@ offset_vec_t Roaring32BitmapSemiMask::collectMaskedNodes(uint64_t size) const {
     return result;
 }
 
-offset_vec_t Roaring32BitmapSemiMask::range(uint32_t start, uint32_t end) {
+offset_vec_t Roaring32BitmapSemiMask::range(offset_t start, offset_t end) {
+    if (start > std::numeric_limits<uint32_t>::max()) {
+        return {};
+    }
     auto it = roaring->begin();
-    it.equalorlarger(start);
+    it.equalorlarger(static_cast<uint32_t>(start));
     offset_vec_t ans;
     for (; it != roaring->end(); it++) {
         auto value = *it;
@@ -45,7 +48,7 @@ offset_vec_t Roaring64BitmapSemiMask::collectMaskedNodes(uint64_t size) const {
     return result;
 }
 
-offset_vec_t Roaring64BitmapSemiMask::range(uint32_t start, uint32_t end) {
+offset_vec_t Roaring64BitmapSemiMask::range(offset_t start, offset_t end) {
     auto it = roaring->begin();
     it.move(start);
     offset_vec_t ans;

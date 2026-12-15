@@ -5,6 +5,7 @@
 #include "storage/buffer_manager/buffer_manager.h"
 #include "storage/buffer_manager/memory_manager.h"
 #include "storage/buffer_manager/spiller.h"
+#include "storage/storage_utils.h"
 #include "storage/table/column.h"
 #include "storage/table/column_chunk.h"
 #include "storage/table/node_table.h"
@@ -256,6 +257,39 @@ static ZoneMapCheckResult getZoneMapResult(const Transaction* transaction,
     return ZoneMapCheckResult::ALWAYS_SCAN;
 }
 
+static void applySemiMask(SemiMask& mask, offset_t start, length_t numRows,
+    SelectionVector& selVector) {
+    const auto offsets = mask.range(start, start + numRows);
+    if (offsets.size() == numRows || selVector.getSelSize() == 0) {
+        return;
+    }
+    auto positions = selVector.getMutableBuffer();
+    sel_t count = 0;
+    if (selVector.isUnfiltered()) {
+        for (auto offset : offsets) {
+            positions[count++] = offset - start;
+        }
+    } else {
+        // Both lists are sorted. Compact in place without reintroducing invisible rows.
+        auto visible = selVector.getSelectedPositions();
+        auto it = visible.begin();
+        for (auto offset : offsets) {
+            const auto pos = offset - start;
+            while (it != visible.end() && *it < pos) {
+                ++it;
+            }
+            if (it == visible.end()) {
+                break;
+            }
+            if (*it == pos) {
+                positions[count++] = pos;
+                ++it;
+            }
+        }
+    }
+    selVector.setToFiltered(count);
+}
+
 void ChunkedNodeGroup::scan(const Transaction* transaction, const TableScanState& scanState,
     const NodeGroupScanState& nodeGroupScanState, offset_t rowIdxInGroup,
     length_t numRowsToScan) const {
@@ -273,6 +307,13 @@ void ChunkedNodeGroup::scan(const Transaction* transaction, const TableScanState
         anchorSelVector.setToUnfiltered(numRowsToScan);
     }
 
+    // Visibility initializes the selection vector, so intersect it with the join mask here.
+    if (scanState.source == TableScanSource::COMMITTED && scanState.semiMask &&
+        scanState.semiMask->isEnabled()) {
+        const auto start = StorageUtils::getStartOffsetOfNodeGroup(scanState.nodeGroupIdx) +
+                           startRowIdx + rowIdxInGroup;
+        applySemiMask(*scanState.semiMask, start, numRowsToScan, anchorSelVector);
+    }
     if (anchorSelVector.getSelSize() > 0) {
         for (auto i = 0u; i < scanState.columnIDs.size(); i++) {
             const auto columnID = scanState.columnIDs[i];
