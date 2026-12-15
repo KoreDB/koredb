@@ -1,14 +1,14 @@
 # Install the Python package from release source
 
-Use the [KoreDB 0.11.3 Release](https://github.com/KoreDB/koredb/releases/tag/0.11.3)
+Use the [KoreDB 0.11.4 Release](https://github.com/KoreDB/koredb/releases/tag/v0.11.4)
 as the package source. To build the Python source distribution for that release:
 
 ```bash
-git clone --branch 0.11.3 --depth 1 https://github.com/KoreDB/koredb.git
+git clone --branch v0.11.4 --depth 1 https://github.com/KoreDB/koredb.git
 cd koredb/scripts/pip-package
 python -m pip install setuptools wheel
 python package_tar.py
-python -m pip install ./koredb-0.11.3.tar.gz
+python -m pip install ./koredb-0.11.4.tar.gz
 ```
 
 Run `package_tar.py` from `scripts/pip-package` in a Git checkout: it uses `git archive HEAD`

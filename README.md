@@ -62,7 +62,7 @@ See the list of [available extensions](https://koredb.github.io/docs/extensions/
 Extensions that are not built in must be installed before loading and using them.
 Note that KoreDB no longer provides the official extension server, where you can directly install any official extensions.
 
-KoreDB 0.11.3 and default native source builds, including Release builds and the Node.js
+Starting with KoreDB 0.11.3, default native builds, including Release builds and the Node.js
 package, statically link four extensions: `algo`, `fts`, `json`, and `vector`. They load
 automatically when a database opens. Existing `INSTALL` and `LOAD EXTENSION` statements
 for these names succeed without downloading or loading them again.
