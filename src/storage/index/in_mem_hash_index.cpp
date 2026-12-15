@@ -1,5 +1,6 @@
 #include "storage/index/in_mem_hash_index.h"
 
+#include <algorithm>
 #include <cstdint>
 #include <cstring>
 
@@ -23,18 +24,14 @@ InMemHashIndex<T>::InMemHashIndex(MemoryManager& memoryManager,
     : overflowFileHandle(overflowFileHandle),
       pSlots{std::make_unique<BlockVector<InMemSlotType>>(memoryManager)},
       oSlots{std::make_unique<BlockVector<InMemSlotType>>(memoryManager)}, indexHeader{},
-      memoryManager{memoryManager}, numFreeSlots{0} {
-    // Match HashIndex in allocating at least one page of slots so that we don't split within the
-    // same page
-    allocateSlots(KOREDB_PAGE_SIZE / pSlots->getAlignedElementSize());
-}
+      memoryManager{memoryManager}, numFreeSlots{0} {}
 
 template<typename T>
 void InMemHashIndex<T>::clear() {
     indexHeader = HashIndexHeader();
     pSlots = std::make_unique<BlockVector<InMemSlotType>>(memoryManager);
     oSlots = std::make_unique<BlockVector<InMemSlotType>>(memoryManager);
-    allocateSlots(KOREDB_PAGE_SIZE / pSlots->getAlignedElementSize());
+    numFreeSlots = 0;
 }
 
 template<typename T>
@@ -62,7 +59,10 @@ void InMemHashIndex<T>::reserve(uint32_t numEntries_) {
         return;
     }
     if (indexHeader.numEntries == 0) {
-        allocateSlots(numRequiredSlots);
+        // Read-only partitions need no slots. On the first insertion match the on-disk
+        // index's minimum allocation so we never split within the first page.
+        const auto slotsPerPage = KOREDB_PAGE_SIZE / pSlots->getAlignedElementSize();
+        allocateSlots(static_cast<uint32_t>(std::max<uint64_t>(numRequiredSlots, slotsPerPage)));
     } else {
         while (pSlots->size() < numRequiredSlots) {
             splitSlot();

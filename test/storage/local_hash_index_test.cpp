@@ -11,6 +11,31 @@ bool isVisible(offset_t) {
     return true;
 }
 
+TEST(LocalHashIndexTests, EmptyPartitionsDoNotReservePages) {
+    BufferManager bm(":memory:", "", 10 * 1024 * 1024, 512 * 1024 * 1024, nullptr, true);
+    MemoryManager mm(&bm, nullptr);
+    const auto initialUsage = bm.getUsedMemory();
+    InMemHashIndex<int64_t> index(mm, nullptr);
+    offset_t result = 0;
+    for (auto round = 0; round < 2; ++round) {
+        index.reserve(0);
+        EXPECT_EQ(index.numPrimarySlots(), 0u);
+        EXPECT_EQ(index.numOverflowSlots(), 0u);
+        EXPECT_FALSE(index.lookup(1, result, isVisible));
+        EXPECT_FALSE(index.deleteKey(1));
+        EXPECT_EQ(bm.getUsedMemory(), initialUsage);
+
+        ASSERT_TRUE(index.append(1, 42, isVisible));
+        EXPECT_EQ(index.numPrimarySlots(),
+            KOREDB_PAGE_SIZE /
+                DiskArray<InMemHashIndex<int64_t>::InMemSlotType>::getAlignedElementSize());
+        ASSERT_TRUE(index.lookup(1, result, isVisible));
+        EXPECT_EQ(result, 42u);
+        EXPECT_GT(bm.getUsedMemory(), initialUsage);
+        index.clear();
+    }
+}
+
 TEST(LocalHashIndexTests, LocalInserts) {
     BufferManager bm(":memory:", "", 256 * 1024 * 1024 /*bufferPoolSize*/,
         512 * 1024 * 1024 /*maxDBSize*/, nullptr, true);
