@@ -219,6 +219,7 @@ inline bool try_func(const std::function<void(uint8_t*)>& func, uint8_t* frame,
 void BufferManager::optimisticRead(FileHandle& fileHandle, page_idx_t pageIdx,
     const std::function<void(uint8_t*)>& func) {
     auto pageState = fileHandle.getPageState(pageIdx);
+    auto loadedVersion = UINT64_MAX;
 #if defined(_WIN32)
     // Change the Structured Exception handling just for the scope of this function
     auto translator = ScopedTranslator(handleAccessViolation);
@@ -244,17 +245,26 @@ void BufferManager::optimisticRead(FileHandle& fileHandle, page_idx_t pageIdx,
                 continue;
             }
             if (pageState->getStateAndVersion() == currStateAndVersion) {
+                // Admit a disk miss to the cold tier. The next independent read
+                // clears the mark, giving reused pages a second clock pass while
+                // a one-off scan can be evicted on its first pass.
+                if (currStateAndVersion == loadedVersion) {
+                    pageState->tryMark(currStateAndVersion);
+                }
                 return;
             }
         } break;
         case PageState::MARKED: {
             // If the page is marked, we try to switch to unlocked.
+            loadedVersion = UINT64_MAX;
             pageState->tryClearMark(currStateAndVersion);
             continue;
         }
         case PageState::EVICTED: {
             pin(fileHandle, pageIdx, PageReadPolicy::READ_PAGE);
             unpin(fileHandle, pageIdx);
+            loadedVersion = PageState::updateStateAndIncrementVersion(currStateAndVersion,
+                PageState::UNLOCKED);
         } break;
         default: {
             // When locked, continue the spinning.

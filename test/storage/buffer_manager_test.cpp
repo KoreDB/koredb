@@ -2744,6 +2744,31 @@ TEST_F(EmptyBufferManagerTest, ConcurrentReservationsStayWithinBudget) {
 }
 #endif
 
+TEST_F(BufferManagerTest, OptimisticReadsPromoteReusedPages) {
+    if (inMemMode) {
+        GTEST_SKIP();
+    }
+    auto* fh = getClientContext(*conn)->getStorageManager()->getDataFH();
+    auto* state = fh->getPageState(0);
+    reserveAll();
+    ASSERT_EQ(state->getState(), PageState::EVICTED);
+
+    uint8_t firstByte = 0;
+    fh->optimisticReadPage(0, [&](const uint8_t* frame) { firstByte = frame[0]; });
+    ASSERT_EQ(state->getState(), PageState::MARKED);
+    const auto generation = PageState::getVersion(state->getStateAndVersion());
+    fh->optimisticReadPage(0, [&](const uint8_t* frame) { ASSERT_EQ(frame[0], firstByte); });
+    ASSERT_EQ(state->getState(), PageState::UNLOCKED);
+    ASSERT_EQ(PageState::getVersion(state->getStateAndVersion()), generation);
+
+    // Eviction and reload start a fresh generation with cold priority.
+    reserveAll();
+    ASSERT_EQ(state->getState(), PageState::EVICTED);
+    fh->optimisticReadPage(0, [&](const uint8_t* frame) { ASSERT_EQ(frame[0], firstByte); });
+    ASSERT_EQ(state->getState(), PageState::MARKED);
+    ASSERT_NE(PageState::getVersion(state->getStateAndVersion()), generation);
+}
+
 // Simulates the case where we try to evict a page during an optimistic read
 TEST_F(BufferManagerTest, TestBMEvictionSlowRead) {
     if (inMemMode) {
