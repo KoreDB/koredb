@@ -382,12 +382,14 @@ node publish.js --tag latest --dry-run
 **before** the main package, so `@koredb/koredb` is never resolvable on the registry
 before the addon it pins as an optional dependency is.
 
-Publishing to npm is never automatic — not even on a tag, which stops at the
-`--dry-run` publish. It happens only by dispatching the `Release Node.js Packages`
-workflow and ticking **Publish to npm?**, because a publish cannot be taken back (npm
-refuses `unpublish` after 24 hours). Dispatching with the box unchecked runs the full
-build, the six-platform Electron matrix and that dry run, which is also the way to
-exercise the whole release path without shipping anything.
+Tag builds stop at an npm dry run. To publish Node.js alone, dispatch
+**Release Node.js Packages** and check **Publish to npm?**. To publish Node.js
+and WebAssembly together, dispatch **Build and Deploy** and check `isDeploy`.
+Both workflows run the six-platform Electron matrix before publishing Node.js.
+
+Select the same tag for a manual publish to reuse its compiler cache. The build
+log reports cache hits and misses for each platform. Standalone CLI and library
+packages have separate manual workflows.
 
 ---
 

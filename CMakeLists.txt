@@ -76,11 +76,9 @@ if(DEFINED ENV{PYTHON_EXECUTABLE})
     set(PYTHON_EXECUTABLE $ENV{PYTHON_EXECUTABLE})
 endif()
 
-find_program(CCACHE_PROGRAM ccache)
-if (CCACHE_PROGRAM)
-    set_property(GLOBAL PROPERTY RULE_LAUNCH_COMPILE "${CCACHE_PROGRAM}")
-else ()
-    find_program(CCACHE_PROGRAM sccache)
+# Emscripten can wrap clang itself. Do not wrap emcc a second time.
+if(NOT (BUILD_WASM AND DEFINED ENV{EM_COMPILER_WRAPPER}))
+    find_program(CCACHE_PROGRAM NAMES ccache sccache)
     if (CCACHE_PROGRAM)
         set_property(GLOBAL PROPERTY RULE_LAUNCH_COMPILE "${CCACHE_PROGRAM}")
     endif ()
@@ -440,7 +438,9 @@ include_directories(SYSTEM third_party/simsimd/include)
 
 add_subdirectory(third_party)
 
-add_definitions(-DKOREDB_ROOT_DIRECTORY="${PROJECT_SOURCE_DIR}")
+if(BUILD_TESTS OR BUILD_EXTENSION_TESTS OR BUILD_BENCHMARK)
+    add_definitions(-DKOREDB_ROOT_DIRECTORY="${PROJECT_SOURCE_DIR}")
+endif()
 add_definitions(-DKOREDB_CMAKE_VERSION="${CMAKE_PROJECT_VERSION}")
 add_definitions(-DKOREDB_EXTENSION_VERSION="0.11.4")
 

@@ -22,10 +22,10 @@ for platform setup. For other source versions, install the tarball name reported
 
 ## Publishing
 
-The `Publish Python package` GitHub Actions workflow builds and tests wheels on
-Linux, macOS, and Windows, builds a source distribution, and publishes to PyPI
-when a tag is pushed. The tag must match the version in the root
-`CMakeLists.txt`, with an optional `v` prefix. A manual workflow dispatch can
+The `Publish Python package` GitHub Actions workflow creates one source
+distribution, builds and tests all six wheels from that archive, then publishes
+the archive and wheels to PyPI when a tag is pushed. The tag must match the
+version in the root `CMakeLists.txt`, with an optional `v` prefix. A manual dispatch can
 publish the selected revision to PyPI or TestPyPI; a selected tag is checked
 against the package version as well. PyPI does not allow files to be replaced
 for an existing release, so update the version before publishing a new release.

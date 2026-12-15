@@ -15,7 +15,12 @@ on:
       - 'third_party/**'
       - 'tools/CMakeLists.txt'
       - 'tools/python_api/**'
+      - '.github/actions/compiler-cache/**'
       - '.github/workflows/python-source-install.yml'
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
 
 jobs:
   install:
@@ -31,6 +36,8 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: ${{ matrix.python }}
+          cache: pip
+          cache-dependency-path: pyproject.toml
       - uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756 # v1.13.0
         if: runner.os == 'Windows'
       - name: Install Make on Windows
@@ -40,8 +47,14 @@ jobs:
           if (-not (Get-Command make -ErrorAction SilentlyContinue)) {
             choco install make -y --no-progress
           }
+      - uses: ./.github/actions/compiler-cache
+        with:
+          toolchain: ${{ matrix.os }}
+          target: _koredb
       - name: Install from the checkout
         run: python -m pip install .
+      - name: Report compiler cache statistics
+        run: ccache --show-stats
       - name: Run an in-memory query
         run: python -c "import koredb; db = koredb.Database(); conn = koredb.Connection(db); assert conn.execute('RETURN 1').get_next() == [1]"
       - name: Install Kuzu 0.11.3

@@ -1,4 +1,4 @@
-# Reusable workflow. Called by build-and-deploy.yml to build the Windows Node.js addon.
+# Reusable workflow. Called by release-nodejs.yml to build the Windows Node.js addon.
 name: Build Windows Node.js Module
 
 on:
@@ -45,6 +45,8 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020  # v4.4.0
         with:
           node-version: "22"
+          cache: npm
+          cache-dependency-path: tools/nodejs_api/package.json
 
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065  # v5.6.0
         with:
@@ -62,19 +64,22 @@ jobs:
           }
           make --version
 
-      - name: Determine NUM_THREADS
-        shell: pwsh
-        run: |
-          "NUM_THREADS=$env:NUMBER_OF_PROCESSORS" >> $env:GITHUB_ENV
-
       - name: Install Node.js dependencies
         working-directory: tools/nodejs_api
         shell: cmd
         run: npm i
 
+      - uses: ./.github/actions/compiler-cache
+        with:
+          toolchain: ${{ matrix.runner }}
+          target: koredbjs
+
       - name: Build Node.js native module
         shell: cmd
-        run: make nodejs NUM_THREADS=%NUM_THREADS%
+        run: make nodejs NUM_THREADS=%NUMBER_OF_PROCESSORS%
+
+      - name: Report compiler cache statistics
+        run: ccache --show-stats
 
       # Electron loadability and the glibc/libstdc++ floor are properties of
       # the produced binary that no passing Node.js test suite can detect -

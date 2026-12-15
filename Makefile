@@ -39,6 +39,14 @@ else
 endif
 export CMAKE_BUILD_PARALLEL_LEVEL=$(NUM_THREADS)
 
+# Wheel builds unpack the same sources under a new temporary path each time.
+ifdef CCACHE_DIR
+	export CCACHE_BASEDIR ?= $(CURDIR)
+endif
+ifdef CMAKE_BUILD_TARGET
+	CMAKE_TARGET_FLAGS := --target $(CMAKE_BUILD_TARGET)
+endif
+
 ifeq ($(OS),Windows_NT)
 	GEN ?= Ninja
 	SHELL := cmd.exe
@@ -228,7 +236,7 @@ pytest-debug: python-debug
 wasm:
 	mkdir -p build/wasm && cd build/wasm &&\
 	emcmake cmake $(CMAKE_FLAGS) -DCMAKE_BUILD_TYPE=$(call get-build-type,Release) -DBUILD_WASM=TRUE -DBUILD_BENCHMARK=FALSE -DBUILD_TESTS=FALSE -DBUILD_SHELL=FALSE  ../.. && \
-	cmake --build . --config $(call get-build-type,Release) -j $(NUM_THREADS)
+	cmake --build . --config $(call get-build-type,Release) $(CMAKE_TARGET_FLAGS) -j $(NUM_THREADS)
 
 wasmtest: check-dataset
 	mkdir -p build/wasm && cd build/wasm &&\
@@ -369,7 +377,7 @@ define config-cmake
 endef
 
 define build-cmake
-	cmake --build build/$(call get-build-path,$1) --config $(call get-build-type,$1)
+	cmake --build build/$(call get-build-path,$1) --config $(call get-build-type,$1) $(CMAKE_TARGET_FLAGS)
 endef
 
 define run-cmake

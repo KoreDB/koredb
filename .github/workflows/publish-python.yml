@@ -39,18 +39,6 @@ jobs:
               raise SystemExit(f'Tag {tag!r} does not match package version {version!r}')
           PY
 
-  build-wheel-mac:
-    needs: validate-version
-    uses: ./.github/workflows/mac-wheel-workflow.yml
-
-  build-wheel-linux:
-    needs: validate-version
-    uses: ./.github/workflows/linux-wheel-workflow.yml
-
-  build-wheel-windows:
-    needs: validate-version
-    uses: ./.github/workflows/windows-wheel-workflow.yml
-
   package-python-sdist:
     needs: validate-version
     runs-on: ubuntu-latest
@@ -67,9 +55,28 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: python-sdist
+          compression-level: 0
           path: scripts/pip-package/*.tar.gz
           if-no-files-found: error
           retention-days: 7
+
+  build-wheel-mac:
+    needs: package-python-sdist
+    uses: ./.github/workflows/mac-wheel-workflow.yml
+    with:
+      sdist: python-sdist
+
+  build-wheel-linux:
+    needs: package-python-sdist
+    uses: ./.github/workflows/linux-wheel-workflow.yml
+    with:
+      sdist: python-sdist
+
+  build-wheel-windows:
+    needs: package-python-sdist
+    uses: ./.github/workflows/windows-wheel-workflow.yml
+    with:
+      sdist: python-sdist
 
   publish:
     needs: [build-wheel-mac, build-wheel-linux, build-wheel-windows, package-python-sdist]

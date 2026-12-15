@@ -105,10 +105,11 @@ This will build the WebAssembly module in the `package` directory and create a t
 npm publish ./koredb-wasm.tar.gz --access public --dry-run
 ```
 
-The WebAssembly workflow uses Emscripten 4.0.23. To release the tested
-archive from GitHub Actions, dispatch **Build and Deploy** with `skipNodejs`
-and `includeWasm` checked. Enable `isDeploy` for an actual npm publish using
-the repository's `NPM_JS_TOKEN` secret.
+Pushing a `v*` tag builds and tests the WebAssembly package with Emscripten
+4.0.23 and runs an npm dry run. To publish, dispatch **Build and Deploy** on
+the same tag to reuse its compiler cache. This builds Node.js and WebAssembly
+by default. Check `skipNodejs` for WebAssembly alone. Enable `isDeploy` for
+an actual npm publish using the repository's `NPM_JS_TOKEN` secret.
 
 ### Run API tests
 
