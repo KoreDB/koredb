@@ -46,7 +46,7 @@ public:
     ChunkedNodeGroup(MemoryManager& mm, const std::vector<common::LogicalType>& columnTypes,
         bool enableCompression, uint64_t capacity, common::row_idx_t startRowIdx,
         ResidencyState residencyState, NodeGroupDataFormat format = NodeGroupDataFormat::REGULAR);
-    virtual ~ChunkedNodeGroup() = default;
+    ~ChunkedNodeGroup() override;
 
     common::idx_t getNumColumns() const { return chunks.size(); }
     common::row_idx_t getStartRowIdx() const { return startRowIdx; }
@@ -193,9 +193,7 @@ protected:
     std::atomic<common::row_idx_t> numRows;
     std::vector<std::unique_ptr<ColumnChunk>> chunks;
     std::unique_ptr<VersionInfo> versionInfo;
-    std::mutex spillToDiskMutex;
-    // Used to track if the group may be in use and to verify that spillToDisk is only called when
-    // it is safe to do so. If false, it is safe to spill the data to disk.
+    // An inactive group must deregister before its buffers are destroyed.
     bool dataInUse;
 };
 

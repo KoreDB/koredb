@@ -40,10 +40,8 @@ public:
     uint64_t getNumChunkedGroups() const { return chunkedGroups.size(); }
     void clear() { chunkedGroups.clear(); }
 
-    void loadFromDisk(MemoryManager& memoryManager) {
-        for (auto& group : chunkedGroups) {
-            group->loadFromDisk(memoryManager);
-        }
+    std::vector<std::unique_ptr<ChunkedNodeGroup>> takeChunkedGroups() {
+        return std::move(chunkedGroups);
     }
 
 private:

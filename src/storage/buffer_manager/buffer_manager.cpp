@@ -81,7 +81,7 @@ BufferManager::BufferManager(const std::string& databasePath, const std::string&
     // platforms.
     if (!readOnly && !main::DBConfig::isDBPathInMemory(databasePath) &&
         dynamic_cast<LocalFileSystem*>(vfs->findFileSystem(spillToDiskPath))) {
-        spiller = std::make_unique<Spiller>(spillToDiskPath, *this, vfs);
+        spiller = std::make_unique<Spiller>(spillToDiskPath, vfs);
     }
 }
 
@@ -118,14 +118,21 @@ uint8_t* BufferManager::pin(FileHandle& fileHandle, page_idx_t pageIdx,
         switch (PageState::getState(currStateAndVersion)) {
         case PageState::EVICTED: {
             if (pageState->tryLock(currStateAndVersion)) {
-                if (!claimAFrame(fileHandle, pageIdx, pageReadPolicy)) {
+                try {
+                    if (!claimAFrame(fileHandle, pageIdx, pageReadPolicy)) {
+                        throw BufferManagerException(
+                            "Unable to allocate memory! The buffer pool is "
+                            "full and no memory could be freed!");
+                    }
+                    if (!evictionQueue.insert(fileHandle.getFileIndex(), pageIdx)) {
+                        releaseFrameForPage(fileHandle, pageIdx);
+                        freeUsedMemory(fileHandle.getPageSize());
+                        throw BufferManagerException(
+                            "Eviction queue is full! This should be impossible.");
+                    }
+                } catch (...) {
                     pageState->resetToEvicted();
-                    throw BufferManagerException("Unable to allocate memory! The buffer pool is "
-                                                 "full and no memory could be freed!");
-                }
-                if (!evictionQueue.insert(fileHandle.getFileIndex(), pageIdx)) {
-                    throw BufferManagerException(
-                        "Eviction queue is full! This should be impossible.");
+                    throw;
                 }
 #if BM_MALLOC
                 KU_ASSERT(pageState->getPage());
@@ -185,12 +192,9 @@ void handleAccessViolation(unsigned int exceptionCode, PEXCEPTION_POINTERS excep
 // Returns true if the function completes successfully
 inline bool try_func(const std::function<void(uint8_t*)>& func, uint8_t* frame,
     const std::array<std::unique_ptr<VMRegion>, 2>& vmRegions [[maybe_unused]],
-    PageSizeClass pageSizeClass [[maybe_unused]], [[maybe_unused]] PageState* pageState) {
+    PageSizeClass pageSizeClass [[maybe_unused]]) {
 #if BM_MALLOC
-    if (frame == nullptr) {
-        return false;
-    }
-    pageState->addReader();
+    KU_ASSERT(frame != nullptr);
 #endif
 
 #if defined(_WIN32) && !BM_MALLOC
@@ -209,9 +213,6 @@ inline bool try_func(const std::function<void(uint8_t*)>& func, uint8_t* frame,
         }
     }
 #endif
-#if BM_MALLOC
-    pageState->removeReader();
-#endif
     return true;
 }
 
@@ -226,8 +227,20 @@ void BufferManager::optimisticRead(FileHandle& fileHandle, page_idx_t pageIdx,
         auto currStateAndVersion = pageState->getStateAndVersion();
         switch (PageState::getState(currStateAndVersion)) {
         case PageState::UNLOCKED: {
+#if BM_MALLOC
+            // Register before looking up the pointer. An evictor may have acquired
+            // the page between our initial state read and the reader increment.
+            pageState->addReader();
+            struct ReaderGuard {
+                PageState* state;
+                ~ReaderGuard() { state->removeReader(); }
+            } guard{pageState};
+            if (pageState->getStateAndVersion() != currStateAndVersion) {
+                continue;
+            }
+#endif
             if (!try_func(func, getFrame(fileHandle, pageIdx), vmRegions,
-                    fileHandle.getPageSizeClass(), pageState)) {
+                    fileHandle.getPageSizeClass())) {
                 continue;
             }
             if (pageState->getStateAndVersion() == currStateAndVersion) {
@@ -318,11 +331,6 @@ void BufferManager::removeEvictedCandidates() {
 // This function tries to load the given page into a frame. Due to our design of mmap, each page is
 // uniquely mapped to a frame. Thus, claiming a frame is equivalent to ensuring enough physical
 // memory is available.
-// First, we reserve the memory for the page, which increments the atomic counter `usedMemory`.
-// Then, we check if there is enough memory available. If not, we evict pages until we have enough
-// or we can find no more pages to be evicted.
-// Lastly, we double check if the needed memory is available. If not, we free the memory we reserved
-// and return false, otherwise, we load the page to its corresponding frame and return true.
 bool BufferManager::claimAFrame(FileHandle& fileHandle, page_idx_t pageIdx,
     PageReadPolicy pageReadPolicy) {
     page_offset_t pageSizeToClaim = fileHandle.getPageSize();
@@ -335,69 +343,62 @@ bool BufferManager::claimAFrame(FileHandle& fileHandle, page_idx_t pageIdx,
     auto result =
         VirtualAlloc(getFrame(fileHandle, pageIdx), pageSizeToClaim, MEM_COMMIT, PAGE_READWRITE);
     if (result == NULL) {
+        freeUsedMemory(pageSizeToClaim);
         throw BufferManagerException(
             stringFormat("VirtualAlloc MEM_COMMIT failed with error code {}: {}.", GetLastError(),
                 std::system_category().message(GetLastError())));
     }
 #endif
-    cachePageIntoFrame(fileHandle, pageIdx, pageReadPolicy);
+    try {
+        cachePageIntoFrame(fileHandle, pageIdx, pageReadPolicy);
+    } catch (...) {
+        releaseFrameForPage(fileHandle, pageIdx);
+        freeUsedMemory(pageSizeToClaim);
+        throw;
+    }
     return true;
 }
 
 bool BufferManager::reserve(uint64_t sizeToReserve) {
-    // Reserve the memory for the page.
-    usedMemory += sizeToReserve;
-    uint64_t totalClaimedMemory = 0;
-    uint64_t nonEvictableClaimedMemory = 0;
-    const auto needMoreMemory = [&]() {
-        // The only time we should exceed the buffer pool size should be when threads are currently
-        // attempting to reserve space and have pre-allocated space. So if we've claimed enough
-        // space for what we're trying to reserve, then we can continue even if the current total is
-        // higher than the buffer pool size as we should never actually exceed the buffer pool size.
-        return sizeToReserve > totalClaimedMemory &&
-               // usedMemory - totalClaimedMemory could underflow
-               usedMemory > bufferPoolSize.load() - totalClaimedMemory;
-    };
     uint8_t failedCount = 0;
-    // Evict pages if necessary until we have enough memory.
-    while (needMoreMemory()) {
-        uint64_t memoryClaimed = 0;
-        // Avoid reducing the evictable memory below 1/2 at first to reduce thrashing if most of the
-        // memory is non-evictable
-        if (!spiller || usedMemory - nonEvictableMemory > bufferPoolSize / 2) {
-            memoryClaimed = evictPages();
-        } else {
-            auto [_memoryClaimed, nowEvictableMemory] = spiller->claimNextComponent();
-            memoryClaimed = _memoryClaimed;
-            nonEvictableClaimedMemory += _memoryClaimed;
-            nonEvictableMemory -= nowEvictableMemory;
-            // If we're unable to claim anything from the spiller, fall back to evicting pages
-            // We may also need to evict pages if the spiller just unpins BM pages
-            if (memoryClaimed == 0 || nowEvictableMemory > 0) {
-                memoryClaimed = evictPages();
+    while (true) {
+        // Only charge a reservation that fits. Pending requests must not consume the
+        // headroom that another worker needs to finish processing and release its buffers.
+        const auto limit = bufferPoolSize.load();
+        auto used = usedMemory.load();
+        while (used <= limit && sizeToReserve <= limit - used) {
+            if (usedMemory.compare_exchange_weak(used, used + sizeToReserve)) {
+                return true;
             }
         }
-        if (memoryClaimed == 0 && needMoreMemory()) {
-            if (failedCount++ < 2) {
-                // If we failed to find any memory to free, try waiting briefly for other threads to
-                // stop using memory
-                std::this_thread::sleep_for(std::chrono::milliseconds(5));
-            } else {
-                // Cannot find more pages to be evicted. Free the memory we reserved and return
-                // false.
-                freeUsedMemory(sizeToReserve + totalClaimedMemory);
-                nonEvictableMemory -= nonEvictableClaimedMemory;
+
+        // Prefer cached pages while they occupy most of the pool. Pinned temp pages
+        // are included in this estimate, so always try spilling if eviction stalls.
+        const auto preferSpill = spiller && nonEvictableMemory.load() >= limit / 2;
+        auto reclaimed = preferSpill ? 0 : evictPages();
+        if (!reclaimed && spiller) {
+            const auto spill = spiller->claimNextComponent();
+            // Spilled heap buffers are already charged back by MemoryBuffer. Unpinned
+            // temp pages still occupy frames until evictPages releases them.
+            reclaimed = spill.memoryFreed;
+            if ((preferSpill && !reclaimed) || spill.memoryNowEvictable) {
+                reclaimed += evictPages();
+            }
+        }
+        if (reclaimed) {
+            failedCount = 0;
+            continue;
+        }
+        if (failedCount++ >= 2) {
+            // Another worker may have freed space during the final scan.
+            used = usedMemory.load();
+            if (used > limit || sizeToReserve > limit - used) {
                 return false;
             }
+        } else {
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
         }
-        totalClaimedMemory += memoryClaimed;
     }
-    // Have enough memory available now
-    if (totalClaimedMemory > 0) {
-        freeUsedMemory(totalClaimedMemory);
-        nonEvictableMemory -= nonEvictableClaimedMemory;
-    }
-    return true;
 }
 
 uint64_t BufferManager::tryEvictPage(std::atomic<EvictionCandidate>& _candidate) {
@@ -427,17 +428,24 @@ uint64_t BufferManager::tryEvictPage(std::atomic<EvictionCandidate>& _candidate)
     }
     if (fileHandles[candidate.fileIdx]->isInMemoryMode()) {
         // Cannot flush pages under in memory mode.
+        pageState.unlockUnchanged();
         return 0;
     }
     // At this point, the page is LOCKED, and we have exclusive access to the eviction candidate.
     // Next, flush out the frame into the file page if the frame
     // is dirty. Finally remove the page from the frame and reset the page to EVICTED.
     auto& fileHandle = *fileHandles[candidate.fileIdx];
-    fileHandle.flushPageIfDirtyWithoutLock(candidate.pageIdx);
     auto numBytesFreed = fileHandle.getPageSize();
-    releaseFrameForPage(fileHandle, candidate.pageIdx);
-    pageState.resetToEvicted();
+    try {
+        fileHandle.flushPageIfDirtyWithoutLock(candidate.pageIdx);
+        releaseFrameForPage(fileHandle, candidate.pageIdx);
+    } catch (...) {
+        pageState.unlockUnchanged();
+        throw;
+    }
     evictionQueue.clear(_candidate);
+    pageState.resetToEvicted();
+    freeUsedMemory(numBytesFreed);
     return numBytesFreed;
 }
 
@@ -484,10 +492,24 @@ void BufferManager::removePageFromFrameIfNecessary(FileHandle& fileHandle, page_
 void BufferManager::removePageFromFrame(FileHandle& fileHandle, page_idx_t pageIdx,
     bool shouldFlush) {
     auto pageState = fileHandle.getPageState(pageIdx);
-    if (PageState::getState(pageState->getStateAndVersion()) == PageState::EVICTED) {
-        return;
+    // In-memory database pages are pinned for their entire lifetime.
+    while (true) {
+        auto observed = pageState->getStateAndVersion();
+        auto state = PageState::getState(observed);
+        if (state == PageState::EVICTED) {
+            return;
+        }
+        if (fileHandle.isInMemoryMode() ||
+            (state != PageState::LOCKED && pageState->tryLock(observed))) {
+            break;
+        }
+        std::this_thread::yield();
     }
-    pageState->spinLock(pageState->getStateAndVersion());
+#if BM_MALLOC
+    while (pageState->getReaderCount()) {
+        std::this_thread::yield();
+    }
+#endif
     if (shouldFlush) {
         fileHandle.flushPageIfDirtyWithoutLock(pageIdx);
     }
@@ -506,7 +528,7 @@ void BufferManager::resetSpiller(std::string spillPath) {
         // Disable spilling to disk;
         spiller = nullptr;
     } else {
-        spiller = std::make_unique<Spiller>(spillPath, *this, vfs);
+        spiller = std::make_unique<Spiller>(spillPath, vfs);
     }
 }
 

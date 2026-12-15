@@ -11,7 +11,11 @@ struct ChunkedCSRHeader;
 namespace processor {
 
 struct CopyRelBatchInsertExecutionState : RelBatchInsertExecutionState {
-    std::unique_ptr<storage::InMemChunkedNodeGroupCollection> partitioningBuffer;
+    explicit CopyRelBatchInsertExecutionState(storage::MemoryManager& mm) : mm{mm} {}
+
+    storage::MemoryManager& mm;
+    std::vector<std::unique_ptr<storage::ChunkedNodeGroup>> groups;
+    common::offset_t startNodeOffset = 0;
 };
 
 class CopyRelBatchInsert final : public RelBatchInsertImpl {
@@ -28,20 +32,9 @@ public:
         storage::ChunkedCSRHeader& csrHeader, common::offset_t numNodes,
         const RelBatchInsertInfo& relInfo) override;
 
-    void finalizeStartCSROffsets(RelBatchInsertExecutionState& executionState,
-        storage::ChunkedCSRHeader& csrHeader, const RelBatchInsertInfo& relInfo) override;
-
     void writeToTable(RelBatchInsertExecutionState& executionState,
         const storage::ChunkedCSRHeader& csrHeader, const RelBatchInsertLocalState& localState,
         BatchInsertSharedState& sharedState, const RelBatchInsertInfo& relInfo) override;
-
-private:
-    static void setRowIdxFromCSROffsets(storage::ColumnChunkData& rowIdxChunk,
-        storage::ColumnChunkData& csrOffsetChunk);
-
-    static void populateCSRLengthsInternal(const storage::ChunkedCSRHeader& csrHeader,
-        common::offset_t numNodes, storage::InMemChunkedNodeGroupCollection& partition,
-        common::column_id_t boundNodeOffsetColumn);
 };
 
 } // namespace processor

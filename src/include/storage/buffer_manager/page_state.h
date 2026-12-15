@@ -39,13 +39,6 @@ public:
     static uint64_t updateStateAndIncrementVersion(uint64_t oldStateAndVersion, uint64_t newState) {
         return (((oldStateAndVersion << 8) >> 8) + 1) | (newState << NUM_BITS_TO_SHIFT_FOR_STATE);
     }
-    void spinLock(uint64_t oldStateAndVersion) {
-        while (true) {
-            if (tryLock(oldStateAndVersion)) {
-                return;
-            }
-        }
-    }
     bool tryLock(uint64_t oldStateAndVersion) {
         return stateAndVersion.compare_exchange_strong(oldStateAndVersion,
             updateStateWithSameVersion(oldStateAndVersion, LOCKED));
@@ -86,10 +79,13 @@ public:
     uint64_t getStateAndVersion() const { return stateAndVersion.load(); }
 
     void resetToEvicted() {
-        stateAndVersion.store(EVICTED << NUM_BITS_TO_SHIFT_FOR_STATE);
 #if BM_MALLOC
         page.reset();
 #endif
+        // Publish EVICTED only after releasing the old allocation. Preserve the
+        // generation so an optimistic reader can detect an eviction and reload.
+        stateAndVersion.store(
+            updateStateAndIncrementVersion(stateAndVersion.load() & ~DIRTY_MASK, EVICTED));
     }
 
 #if BM_MALLOC

@@ -12,23 +12,21 @@ namespace storage {
 void InMemChunkedNodeGroupCollection::append(MemoryManager& memoryManager,
     const std::vector<ValueVector*>& vectors, row_idx_t startRowInVectors,
     row_idx_t numRowsToAppend) {
-    if (chunkedGroups.empty()) {
-        chunkedGroups.push_back(std::make_unique<ChunkedNodeGroup>(memoryManager, types,
-            false /*enableCompression*/, common::StorageConfig::CHUNKED_NODE_GROUP_CAPACITY,
-            0 /*startOffset*/, ResidencyState::IN_MEMORY));
-    }
+    constexpr auto capacity = common::StorageConfig::CHUNKED_NODE_GROUP_CAPACITY;
     row_idx_t numRowsAppended = 0;
     while (numRowsAppended < numRowsToAppend) {
-        auto& lastChunkedGroup = chunkedGroups.back();
-        auto numRowsToAppendInGroup = std::min(numRowsToAppend - numRowsAppended,
-            common::StorageConfig::CHUNKED_NODE_GROUP_CAPACITY - lastChunkedGroup->getNumRows());
-        lastChunkedGroup->append(&DUMMY_TRANSACTION, vectors, startRowInVectors,
-            numRowsToAppendInGroup);
-        if (lastChunkedGroup->getNumRows() == common::StorageConfig::CHUNKED_NODE_GROUP_CAPACITY) {
-            lastChunkedGroup->setUnused(memoryManager);
+        if (chunkedGroups.empty() || chunkedGroups.back()->getNumRows() == capacity) {
             chunkedGroups.push_back(std::make_unique<ChunkedNodeGroup>(memoryManager, types,
-                false /*enableCompression*/, common::StorageConfig::CHUNKED_NODE_GROUP_CAPACITY,
-                0 /* startRowIdx */, ResidencyState::IN_MEMORY));
+                false /*enableCompression*/, capacity, 0 /*startOffset*/,
+                ResidencyState::IN_MEMORY));
+        }
+        auto& lastChunkedGroup = chunkedGroups.back();
+        auto numRowsToAppendInGroup =
+            std::min(numRowsToAppend - numRowsAppended, capacity - lastChunkedGroup->getNumRows());
+        lastChunkedGroup->append(&DUMMY_TRANSACTION, vectors, startRowInVectors + numRowsAppended,
+            numRowsToAppendInGroup);
+        if (lastChunkedGroup->getNumRows() == capacity) {
+            lastChunkedGroup->setUnused(memoryManager);
         }
         numRowsAppended += numRowsToAppendInGroup;
     }
@@ -43,6 +41,14 @@ void InMemChunkedNodeGroupCollection::merge(std::unique_ptr<ChunkedNodeGroup> ch
 }
 
 void InMemChunkedNodeGroupCollection::merge(InMemChunkedNodeGroupCollection& other) {
+    // A worker's partially filled tail is immutable after the merge. Many sparse
+    // partitions can otherwise keep a full allocation per worker and direction.
+    if (!other.chunkedGroups.empty()) {
+        auto& tail = *other.chunkedGroups.back();
+        if (tail.getNumRows() < tail.getCapacity()) {
+            tail.setUnused(tail.getColumnChunk(0).getData().getMemoryManager());
+        }
+    }
     chunkedGroups.reserve(chunkedGroups.size() + other.chunkedGroups.size());
     for (auto& chunkedGroup : other.chunkedGroups) {
         merge(std::move(chunkedGroup));

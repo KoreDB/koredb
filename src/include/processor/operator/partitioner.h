@@ -62,12 +62,7 @@ struct CopyPartitionerSharedState : public PartitionerSharedState {
         KU_ASSERT(partitionIdx < partitioningBuffers[partitioningIdx]->partitions.size());
 
         KU_ASSERT(partitioningBuffers[partitioningIdx]->partitions[partitionIdx].get());
-        auto partitioningBuffer =
-            std::move(partitioningBuffers[partitioningIdx]->partitions[partitionIdx]);
-        // This may still run out of memory if there isn't enough space for one partitioningBuffer
-        // per thread
-        partitioningBuffer->loadFromDisk(mm);
-        return partitioningBuffer;
+        return std::move(partitioningBuffers[partitioningIdx]->partitions[partitionIdx]);
     }
 };
 

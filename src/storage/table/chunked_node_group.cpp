@@ -534,42 +534,45 @@ std::unique_ptr<ChunkedNodeGroup> ChunkedNodeGroup::deserialize(MemoryManager& m
     return chunkedGroup;
 }
 
+ChunkedNodeGroup::~ChunkedNodeGroup() {
+    if (!dataInUse) {
+        // A failed COPY can discard a partition without ever reloading it.
+        auto& mm = getColumnChunk(0).getData().getMemoryManager();
+        mm.getBufferManager()->getSpillerOrSkip(
+            [&](auto& spiller) { spiller.clearUnusedComponent(this); });
+    }
+}
+
 void ChunkedNodeGroup::setUnused(const MemoryManager& mm) {
-    dataInUse = false;
-    mm.getBufferManager()->getSpillerOrSkip(
-        [&](auto& spiller) { spiller.addUnusedComponent(this); });
+    mm.getBufferManager()->getSpillerOrSkip([&](auto& spiller) {
+        dataInUse = false;
+        spiller.addUnusedComponent(this);
+    });
 }
 
 void ChunkedNodeGroup::loadFromDisk(const MemoryManager& mm) {
+    if (dataInUse) {
+        return;
+    }
     mm.getBufferManager()->getSpillerOrSkip([&](auto& spiller) {
-        std::unique_lock lock{spillToDiskMutex};
-        // Prevent buffer manager from being able to spill this chunk to disk
-        spiller.clearUnusedComponent(this);
-        for (auto& chunk : chunks) {
-            chunk->loadFromDisk();
-        }
+        spiller.clearUnusedComponent(this, [&] {
+            for (auto& chunk : chunks) {
+                chunk->loadFromDisk();
+            }
+        });
         dataInUse = true;
     });
 }
 
 SpillResult ChunkedNodeGroup::spillToDisk() {
-    uint64_t reclaimedSpace = 0;
-    uint64_t nowEvictableMemory = 0;
-    std::unique_lock lock{spillToDiskMutex};
-    // Its possible that the chunk may be loaded and marked as in-use between when it is selected to
-    // be spilled to disk and actually spilled
-    if (!dataInUse) {
-        // These are groups from the partitioner which specifically are internalID columns and thus
-        // don't have a null column or any other sort of child column. That being said, it may be a
-        // good idea to make the interface more generic, which would open up the possibility of
-        // spilling to disk during node table copies too.
-        for (size_t i = 0; i < getNumColumns(); i++) {
-            auto [reclaimed, nowEvictable] = getColumnChunk(i).spillToDisk();
-            reclaimedSpace += reclaimed;
-            nowEvictableMemory += nowEvictable;
-        }
+    KU_ASSERT(!dataInUse);
+    SpillResult result{};
+    for (auto& chunk : chunks) {
+        auto [reclaimed, nowEvictable] = chunk->spillToDisk();
+        result.memoryFreed += reclaimed;
+        result.memoryNowEvictable += nowEvictable;
     }
-    return SpillResult{reclaimedSpace, nowEvictableMemory};
+    return result;
 }
 
 void ChunkedNodeGroup::handleAppendException() {

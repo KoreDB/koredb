@@ -488,13 +488,47 @@ TEST_F(CopyTest, GracefulBMExceptionHandlingManyThreads) {
     }
 }
 
+TEST_F(CopyTest, LargeRelationshipCopyWithLimitedBufferPool) {
+    if (inMemMode ||
+        common::StorageConfig::NODE_GROUP_SIZE_LOG2 != TestParser::STANDARD_NODE_GROUP_SIZE_LOG_2 ||
+        common::KOREDB_PAGE_SIZE != 4096) {
+        GTEST_SKIP();
+    }
+    constexpr uint64_t budget = 66 * 1024 * 1024;
+    systemConfig->maxNumThreads = 2;
+    resetDB(budget);
+    for (auto& query :
+        std::vector<std::string>{"CREATE NODE TABLE account(ID INT64, PRIMARY KEY(ID))",
+            "CREATE REL TABLE follows(FROM account TO account)",
+            common::stringFormat(
+                "COPY account FROM '{}/dataset/snap/twitter/csv/twitter-nodes.csv'",
+                KOREDB_ROOT_DIRECTORY),
+            common::stringFormat(
+                "COPY follows FROM '{}/dataset/snap/twitter/csv/twitter-edges.csv' (DELIM=' ')",
+                KOREDB_ROOT_DIRECTORY)}) {
+        auto result = conn->query(query);
+        ASSERT_TRUE(result->isSuccess()) << result->getErrorMessage();
+        ASSERT_LE(getBufferManager(*database)->getUsedMemory(), budget);
+    }
+    resetDB(budget);
+    auto result =
+        conn->query("MATCH (a:account)-[:follows]->(b:account) "
+                    "RETURN count(*), cast(sum(a.ID) AS INT64), cast(sum(b.ID) AS INT64)");
+    ASSERT_TRUE(result->isSuccess()) << result->getErrorMessage();
+    ASSERT_TRUE(result->hasNext());
+    auto row = result->getNext();
+    EXPECT_EQ(row->getValue(0)->getValue<int64_t>(), 2420766);
+    EXPECT_EQ(row->getValue(1)->getValue<int64_t>(), 256136635433600);
+    EXPECT_EQ(row->getValue(2)->getValue<int64_t>(), 221787616514593);
+}
+
 TEST_F(CopyTest, OutOfMemoryRecovery) {
     if (inMemMode ||
         common::StorageConfig::NODE_GROUP_SIZE_LOG2 != TestParser::STANDARD_NODE_GROUP_SIZE_LOG_2) {
         GTEST_SKIP();
     }
-    // Needs to be small enough that we cannot successfully complete the rel table copy
-    resetDB(64 * 1024 * 1024 + TestHelper::HASH_INDEX_MEM / 5);
+    // The output CSR for the largest partition must still fit, even with spilled input.
+    resetDB(32 * 1024 * 1024 + TestHelper::HASH_INDEX_MEM / 5);
     conn->query("CREATE NODE TABLE account(ID INT64, PRIMARY KEY(ID))");
     conn->query("CREATE REL TABLE follows(FROM account TO account);");
     {
@@ -533,8 +567,8 @@ TEST_F(CopyTest, OutOfMemoryRecoveryDropTable) {
         common::StorageConfig::NODE_GROUP_SIZE_LOG2 != TestParser::STANDARD_NODE_GROUP_SIZE_LOG_2) {
         GTEST_SKIP();
     }
-    // Needs to be small enough that we cannot successfully complete the rel table copy
-    resetDB(64 * 1024 * 1024 + TestHelper::HASH_INDEX_MEM / 5);
+    // The output CSR for the largest partition must still fit, even with spilled input.
+    resetDB(32 * 1024 * 1024 + TestHelper::HASH_INDEX_MEM / 5);
     conn->query("CREATE NODE TABLE account(ID INT64, PRIMARY KEY(ID))");
     conn->query("CREATE REL TABLE follows(FROM account TO account);");
     {

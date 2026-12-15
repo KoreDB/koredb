@@ -1,5 +1,6 @@
 #include <cstdint>
 #include <filesystem>
+#include <future>
 #include <limits>
 #include <map>
 #include <optional>
@@ -40,6 +41,8 @@
 #include "storage/storage_manager.h"
 #include "storage/table/chunked_node_group.h"
 #include "storage/table/column_chunk.h"
+#include "storage/table/list_chunk_data.h"
+#include "storage/table/string_chunk_data.h"
 
 using namespace koredb::common;
 using namespace koredb::storage;
@@ -2572,11 +2575,9 @@ TEST_F(EmptyBufferManagerTest, TestSpillToDiskMemoryUsage) {
         });
         ASSERT_NE(memorySpilled.memoryFreed + memorySpilled.memoryNowEvictable, 0);
         // The chunks should be entirely on disk
-        ASSERT_EQ(initialUsedMemory, bm->getUsedMemory() - memorySpilled.memoryFreed);
+        ASSERT_EQ(initialUsedMemory, bm->getUsedMemory());
         chunkedNodeGroup.loadFromDisk(*mm);
-        // The chunks should be back in memory, but Spiller::claimNextComponent does not update
-        // the amount of used memory itself, so we end up with the spilled memory recorded twice
-        ASSERT_EQ(memoryWithChunks, bm->getUsedMemory() - memorySpilled.memoryFreed);
+        ASSERT_EQ(memoryWithChunks, bm->getUsedMemory());
     }
 
     {
@@ -2595,8 +2596,100 @@ TEST_F(EmptyBufferManagerTest, TestSpillToDiskMemoryUsage) {
         });
         ASSERT_EQ(memorySpilled.memoryFreed, 0);
         ASSERT_EQ(memorySpilled.memoryNowEvictable, TEMP_PAGE_SIZE);
+        const auto beforeReload = bm->getNonEvictableMemory();
+        chunkedNodeGroup.loadFromDisk(*mm);
+        ASSERT_EQ(beforeReload + TEMP_PAGE_SIZE, bm->getNonEvictableMemory());
+        // The original page can be reused independently of the reloaded allocation.
+        auto reused = mm->allocateBuffer();
+        ASSERT_NE(reused->getData(), chunkedNodeGroup.getColumnChunk(0).getData().getData());
     }
 }
+
+TEST_F(EmptyBufferManagerTest, SpillNestedStringBuffers) {
+    if (inMemMode) {
+        GTEST_SKIP();
+    }
+    auto* bm = getBufferManager(*database);
+    auto* mm = getMemoryManager(*database);
+    const auto before = bm->getNonEvictableMemory();
+    std::vector<std::unique_ptr<ColumnChunk>> chunks;
+    chunks.push_back(std::make_unique<ColumnChunk>(*mm, LogicalType::LIST(LogicalType::STRING()),
+        1024, false, ResidencyState::IN_MEMORY));
+    ChunkedNodeGroup group(std::move(chunks), 0);
+    auto& list = group.getColumnChunk(0).getData().cast<ListChunkData>();
+    list.getDataColumnChunk()->resize(1024);
+    auto& strings = list.getDataColumnChunk()->cast<StringChunkData>();
+    const std::string payload(32768, 'x');
+    const auto index = strings.getDictionaryChunk().appendString(payload);
+    list.getSizeColumnChunk()->setValue<uint32_t>(1, 0);
+    list.getNullData()->setNull(1, true);
+    const auto resident = bm->getNonEvictableMemory();
+    group.setUnused(*mm);
+    bm->getSpillerOrSkip([&](auto& spiller) {
+        EXPECT_EQ(spiller.claimNextComponent().memoryFreed, resident - before);
+    });
+    EXPECT_EQ(bm->getNonEvictableMemory(), before);
+    group.loadFromDisk(*mm);
+    EXPECT_EQ(bm->getNonEvictableMemory(), resident);
+    EXPECT_EQ(strings.getDictionaryChunk().getString(index), payload);
+    EXPECT_EQ(list.getSizeColumnChunk()->getValue<uint32_t>(0), 1);
+    EXPECT_TRUE(list.getNullData()->isNull(1));
+}
+
+TEST_F(EmptyBufferManagerTest, QueryCompletionPreservesOtherConnectionsSpilledData) {
+    if (inMemMode) {
+        GTEST_SKIP();
+    }
+    auto* bm = getBufferManager(*database);
+    auto* mm = getMemoryManager(*database);
+    const auto before = bm->getNonEvictableMemory();
+    for (auto i = 0; i < 3; ++i) {
+        std::vector<std::unique_ptr<ColumnChunk>> chunks;
+        chunks.push_back(std::make_unique<ColumnChunk>(*mm, false,
+            std::make_unique<ColumnChunkData>(*mm, LogicalType::INT64(), 1024, false,
+                ResidencyState::IN_MEMORY, false)));
+        ChunkedNodeGroup group(std::move(chunks), 0);
+        auto& data = group.getColumnChunk(0).getData();
+        data.setValue<int64_t>(12345 + i, 0);
+        group.setUnused(*mm);
+        bm->getSpillerOrSkip(
+            [](auto& spiller) { ASSERT_GT(spiller.claimNextComponent().memoryFreed, 0); });
+        main::Connection other(database.get());
+        auto result = other.query("RETURN 1");
+        ASSERT_TRUE(result->isSuccess()) << result->getErrorMessage();
+        group.loadFromDisk(*mm);
+        EXPECT_EQ(data.getValue<int64_t>(0), 12345 + i);
+        // Exercise cleanup of an inactive group on an aborted import.
+        group.setUnused(*mm);
+    }
+    EXPECT_EQ(bm->getNonEvictableMemory(), before);
+    bm->getSpillerOrSkip(
+        [](auto& spiller) { EXPECT_EQ(spiller.claimNextComponent().memoryFreed, 0); });
+}
+
+#ifndef __SINGLE_THREADED__
+TEST_F(EmptyBufferManagerTest, ConcurrentReservationsStayWithinBudget) {
+    constexpr uint64_t budget = 8 * TEMP_PAGE_SIZE;
+    auto* vfs = getFileSystem(*database);
+    BufferManager bm{":memory:", "", budget, systemConfig->maxDBSize, vfs, false};
+    MemoryManager mm{&bm, vfs};
+    std::vector<std::future<void>> workers;
+    for (auto i = 0u; i < 4; ++i) {
+        workers.push_back(std::async(std::launch::async, [&] {
+            for (auto j = 0u; j < 200; ++j) {
+                auto buffer = mm.allocateBuffer(false,
+                    j % 2 ? TEMP_PAGE_SIZE : TEMP_PAGE_SIZE + TEMP_PAGE_SIZE / 2);
+                EXPECT_LE(bm.getUsedMemory(), budget);
+            }
+        }));
+    }
+    for (auto& worker : workers) {
+        worker.get();
+    }
+    EXPECT_EQ(bm.getNonEvictableMemory(), 0);
+    EXPECT_LE(bm.getUsedMemory(), budget);
+}
+#endif
 
 // Simulates the case where we try to evict a page during an optimistic read
 TEST_F(BufferManagerTest, TestBMEvictionSlowRead) {

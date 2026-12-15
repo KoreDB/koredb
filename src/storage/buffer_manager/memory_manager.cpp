@@ -26,6 +26,7 @@ MemoryBuffer::~MemoryBuffer() {
 
 SpillResult MemoryBuffer::setSpilledToDisk(uint64_t filePosition) {
     mm->freeBlock(pageIdx, buffer);
+    mm->updateUsedMemoryForFreedBlock(pageIdx, buffer);
     // reinterpret_cast isn't allowed here, but we shouldn't leave the invalid pointer and
     // still want to store the size
     buffer = std::span(static_cast<uint8_t*>(nullptr), buffer.size());
@@ -34,6 +35,8 @@ SpillResult MemoryBuffer::setSpilledToDisk(uint64_t filePosition) {
     if (pageIdx == INVALID_PAGE_IDX) {
         return SpillResult{buffer.size(), 0};
     } else {
+        // Reloads use mallocBuffer, even if the original allocation was a temp page.
+        pageIdx = INVALID_PAGE_IDX;
         return SpillResult{0, buffer.size()};
     }
 }
@@ -55,12 +58,16 @@ std::span<uint8_t> MemoryManager::mallocBuffer(bool initializeToZero, uint64_t s
             "Unable to allocate memory! The buffer pool is full and no memory could be freed!");
     }
     void* buffer = nullptr;
-    bm->nonEvictableMemory += size;
     if (initializeToZero) {
         buffer = calloc(size, 1);
     } else {
         buffer = malloc(size);
     }
+    if (!buffer && size != 0) {
+        bm->freeUsedMemory(size);
+        throw std::bad_alloc{};
+    }
+    bm->nonEvictableMemory += size;
     return std::span(static_cast<uint8_t*>(buffer), size);
 }
 
@@ -79,7 +86,14 @@ std::unique_ptr<MemoryBuffer> MemoryManager::allocateBuffer(bool initializeToZer
             freePages.pop();
         }
     }
-    auto buffer = bm->pin(*fh, pageIdx, PageReadPolicy::DONT_READ_PAGE);
+    uint8_t* buffer;
+    try {
+        buffer = bm->pin(*fh, pageIdx, PageReadPolicy::DONT_READ_PAGE);
+    } catch (...) {
+        std::scoped_lock lock(allocatorLock);
+        freePages.push(pageIdx);
+        throw;
+    }
     auto memoryBuffer = std::make_unique<MemoryBuffer>(this, pageIdx, buffer);
     if (initializeToZero) {
         memset(memoryBuffer->getBuffer().data(), 0, pageSize);

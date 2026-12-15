@@ -994,15 +994,44 @@ uint64_t ColumnChunkData::getBufferSize() const {
     return buffer->getBuffer().size_bytes();
 }
 
+// Variable-width values live in child columns. Visit the same buffers on spill
+// and reload, including the null masks, without serializing any object pointers.
+template<typename F>
+static void visitChunkBuffers(ColumnChunkData& chunk, const F& visit) {
+    visit(chunk);
+    if (auto* nulls = chunk.getNullData()) {
+        visit(*nulls);
+    }
+    if (auto* strings = dynamic_cast<StringChunkData*>(&chunk)) {
+        visitChunkBuffers(*strings->getIndexColumnChunk(), visit);
+        visitChunkBuffers(*strings->getDictionaryChunk().getStringDataChunk(), visit);
+        visitChunkBuffers(*strings->getDictionaryChunk().getOffsetChunk(), visit);
+    } else if (auto* lists = dynamic_cast<ListChunkData*>(&chunk)) {
+        visitChunkBuffers(*lists->getOffsetColumnChunk(), visit);
+        visitChunkBuffers(*lists->getSizeColumnChunk(), visit);
+        visitChunkBuffers(*lists->getDataColumnChunk(), visit);
+    } else if (auto* fields = dynamic_cast<StructChunkData*>(&chunk)) {
+        for (auto i = 0u; i < fields->getNumChildren(); ++i) {
+            visitChunkBuffers(*fields->getChild(i), visit);
+        }
+    }
+}
+
 void ColumnChunkData::loadFromDisk() {
-    buffer->getMemoryManager()->getBufferManager()->getSpillerOrSkip(
-        [&](auto& spiller) { spiller.loadFromDisk(*this); });
+    getMemoryManager().getBufferManager()->getSpillerOrSkip([&](auto& spiller) {
+        visitChunkBuffers(*this, [&](auto& chunk) { spiller.loadFromDisk(chunk); });
+    });
 }
 
 SpillResult ColumnChunkData::spillToDisk() {
     SpillResult spilled{};
-    buffer->getMemoryManager()->getBufferManager()->getSpillerOrSkip(
-        [&](auto& spiller) { spilled = spiller.spillToDisk(*this); });
+    getMemoryManager().getBufferManager()->getSpillerOrSkip([&](auto& spiller) {
+        visitChunkBuffers(*this, [&](auto& chunk) {
+            auto result = spiller.spillToDisk(chunk);
+            spilled.memoryFreed += result.memoryFreed;
+            spilled.memoryNowEvictable += result.memoryNowEvictable;
+        });
+    });
     return spilled;
 }
 
