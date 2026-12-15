@@ -9,3 +9,6 @@ add_koredb_test(types_test
         timestamp_test.cpp
         vfs_test.cpp
 )
+if(NOT SINGLE_THREADED AND NOT BUILD_WASM)
+    add_koredb_test(task_scheduler_test task_scheduler_test.cpp)
+endif()

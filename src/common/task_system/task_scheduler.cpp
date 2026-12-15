@@ -46,15 +46,18 @@ void TaskScheduler::scheduleTaskAndWaitOrError(const std::shared_ptr<Task>& task
     }
     std::thread newWorkerThread;
     if (launchNewWorkerThread) {
-        // Note that newWorkerThread is not executing yet. However, we still call
-        // task->registerThread() function because the call in the next line will guarantee
-        // that the thread starts working on it. registerThread() function only increases the
-        // numThreadsRegistered field of the task, tt does not keep track of the thread ids or
-        // anything specific to the thread.
+        // Reserve a slot before publishing nested work to the pool.
         task->registerThread();
-        newWorkerThread = std::thread(runTask, task.get());
     }
     auto scheduledTask = pushTaskIntoQueue(task);
+    if (launchNewWorkerThread) {
+        try {
+            newWorkerThread = std::thread(&TaskScheduler::runScheduledTask, this, scheduledTask);
+        } catch (const std::system_error&) {
+            // Nested work must make progress even when no new thread can be started.
+            runScheduledTask(scheduledTask);
+        }
+    }
     cv.notify_all();
     std::unique_lock<std::mutex> taskLck{task->taskMtx, std::defer_lock};
     while (true) {
@@ -62,9 +65,6 @@ void TaskScheduler::scheduleTaskAndWaitOrError(const std::shared_ptr<Task>& task
         bool timedWait = false;
         auto timeout = 0u;
         if (task->isCompletedNoLock()) {
-            // Note: we do not remove completed tasks from the queue in this function. They will be
-            // removed by the worker threads when they traverse down the queue for a task to work on
-            // (see getTaskAndRegister()).
             taskLck.unlock();
             break;
         }
@@ -92,11 +92,10 @@ void TaskScheduler::scheduleTaskAndWaitOrError(const std::shared_ptr<Task>& task
         }
         taskLck.unlock();
     }
-    if (launchNewWorkerThread) {
+    if (newWorkerThread.joinable()) {
         newWorkerThread.join();
     }
     if (task->hasException()) {
-        removeErroringTask(scheduledTask->ID);
         std::rethrow_exception(task->getExceptionPtr());
     }
 }
@@ -109,42 +108,36 @@ void TaskScheduler::runWorkerThread() {
         KU_UNUSED(pthreadQosStatus);
     }
 #endif
-    std::unique_lock<std::mutex> lck{taskSchedulerMtx, std::defer_lock};
-    std::exception_ptr exceptionPtr = nullptr;
-    std::shared_ptr<ScheduledTask> scheduledTask = nullptr;
     while (true) {
-        // Warning: Threads acquire a global lock (using taskSchedulerMutex) right before
-        // deregistering themselves from a task (and they immediately register themselves for
-        // another task without releasing the lock). This acquire-right-before-deregistering ensures
-        // that all writes that were done by threads in Task_j happen before a Task_{j+1} which
-        // depends on Task_j can start. That's because before Task_{j+1} can start, each thread T_i
-        // working on Task_j will need to deregister itself using the global lock. Therefore, by the
-        // time any thread gets to start on Task_{j+1}, all writes made to Task_j by T_i will become
-        // globally visible because T_i grabbed the global lock before deregistering (and without
-        // T_i deregistering Task_{j+1} cannot start).
-        lck.lock();
-        if (scheduledTask != nullptr) {
-            if (exceptionPtr != nullptr) {
-                scheduledTask->task->setException(exceptionPtr);
-                exceptionPtr = nullptr;
-            }
-            scheduledTask->task->deRegisterThreadAndFinalizeTask();
-            scheduledTask = nullptr;
-        }
-        cv.wait(lck, [&] {
-            scheduledTask = getTaskAndRegister();
-            return scheduledTask != nullptr || stopWorkerThreads;
-        });
-        lck.unlock();
+        std::shared_ptr<ScheduledTask> scheduledTask;
+        lock_t lck{taskSchedulerMtx};
+        cv.wait(lck,
+            [&] { return stopWorkerThreads || (scheduledTask = getTaskAndRegister()) != nullptr; });
         if (stopWorkerThreads) {
             return;
         }
-        try {
-            scheduledTask->task->run();
-        } catch (std::exception& e) {
-            exceptionPtr = std::current_exception();
-        }
+        lck.unlock();
+        runScheduledTask(scheduledTask);
     }
+}
+
+void TaskScheduler::runScheduledTask(const std::shared_ptr<ScheduledTask>& scheduledTask) {
+    auto& task = *scheduledTask->task;
+    try {
+        task.run();
+    } catch (...) {
+        task.setException(std::current_exception());
+    }
+    {
+        // Registration closes as soon as the first worker finishes. Remove the task
+        // before finalizing so other workers never wait for its finalizer under the
+        // queue lock. Existing workers retain shared ownership until they finish.
+        lock_t lock{taskSchedulerMtx};
+        std::erase(taskQueue, scheduledTask);
+    }
+    // The task mutex orders worker writes, finalization and the caller waiting
+    // for completion. Unrelated connections can schedule work in the meantime.
+    task.deRegisterThreadAndFinalizeTask();
 }
 #else
 // Single-threaded version of TaskScheduler
@@ -166,7 +159,6 @@ void TaskScheduler::scheduleTaskAndWaitOrError(const std::shared_ptr<Task>& task
     // runTask deregisters, so we don't need to deregister explicitly here
     runTask(task.get());
     if (task->hasException()) {
-        removeErroringTask(task->ID);
         std::rethrow_exception(task->getExceptionPtr());
     }
 }
@@ -180,41 +172,15 @@ std::shared_ptr<ScheduledTask> TaskScheduler::pushTaskIntoQueue(const std::share
 }
 
 std::shared_ptr<ScheduledTask> TaskScheduler::getTaskAndRegister() {
-    if (taskQueue.empty()) {
-        return nullptr;
-    }
-    auto it = taskQueue.begin();
-    while (it != taskQueue.end()) {
-        auto task = (*it)->task;
-        if (!task->registerThread()) {
-            // If we cannot register for a thread it is because of three possibilities:
-            // (i) maximum number of threads have registered for task and the task is completed
-            // without an exception; or (ii) same as (i) but the task has not yet successfully
-            // completed; or (iii) task has an exception; Only in (i) we remove the task from the
-            // queue. For (ii) and (iii) we keep the task in queue. Recall erroring tasks need to be
-            // manually removed.
-            if (task->isCompletedSuccessfully()) { // option (i)
-                it = taskQueue.erase(it);
-            } else { // option (ii) or (iii): keep the task in the queue.
-                ++it;
-            }
-        } else {
-            return *it;
+    for (auto& scheduledTask : taskQueue) {
+        if (scheduledTask->task->registerThread()) {
+            return scheduledTask;
         }
     }
     return nullptr;
 }
 
-void TaskScheduler::removeErroringTask(uint64_t scheduledTaskID) {
-    lock_t lck{taskSchedulerMtx};
-    for (auto it = taskQueue.begin(); it != taskQueue.end(); ++it) {
-        if (scheduledTaskID == (*it)->ID) {
-            taskQueue.erase(it);
-            return;
-        }
-    }
-}
-
+#ifdef __SINGLE_THREADED__
 void TaskScheduler::runTask(Task* task) {
     try {
         task->run();
@@ -224,5 +190,6 @@ void TaskScheduler::runTask(Task* task) {
         task->deRegisterThreadAndFinalizeTask();
     }
 }
+#endif
 } // namespace common
 } // namespace koredb

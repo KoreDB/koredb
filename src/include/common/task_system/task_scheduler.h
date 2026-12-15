@@ -24,7 +24,7 @@ struct ScheduledTask {
  * schedule tasks to be executed by calling schedule functions, e.g., pushTaskIntoQueue or
  * scheduleTaskAndWaitOrError. New tasks are put at the end of the queue. Workers grab the first
  * task from the beginning of the queue that they can register themselves to work on. Any task that
- * is completed is removed automatically from the queue. If there is a task that raises an
+ * stops accepting workers is removed from the queue at the first worker completion. If it raises an
  * exception, the worker threads catch it and store it with the tasks. The user thread that is
  * waiting on the completion of the task (or tasks) will throw the exception (the user thread could
  * be waiting on a tasks through a function that waits, e.g., scheduleTaskAndWaitOrError.
@@ -63,10 +63,8 @@ private:
 
     std::shared_ptr<ScheduledTask> pushTaskIntoQueue(const std::shared_ptr<Task>& task);
 
-    void removeErroringTask(uint64_t scheduledTaskID);
-
     std::shared_ptr<ScheduledTask> getTaskAndRegister();
-    static void runTask(Task* task);
+    void runScheduledTask(const std::shared_ptr<ScheduledTask>& scheduledTask);
 
 private:
     std::deque<std::shared_ptr<ScheduledTask>> taskQueue;
@@ -91,8 +89,6 @@ public:
 
 private:
     std::shared_ptr<ScheduledTask> pushTaskIntoQueue(const std::shared_ptr<Task>& task);
-
-    void removeErroringTask(uint64_t scheduledTaskID);
 
     std::shared_ptr<ScheduledTask> getTaskAndRegister();
     static void runTask(Task* task);
