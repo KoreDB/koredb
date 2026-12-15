@@ -58,7 +58,15 @@ void TaskScheduler::scheduleTaskAndWaitOrError(const std::shared_ptr<Task>& task
             runScheduledTask(scheduledTask);
         }
     }
-    cv.notify_all();
+    // Only one worker can register for a serial task. A nested task has
+    // already reserved that slot for its dedicated worker above.
+    if (task->maxNumThreads == 1) {
+        if (!launchNewWorkerThread) {
+            cv.notify_one();
+        }
+    } else {
+        cv.notify_all();
+    }
     std::unique_lock<std::mutex> taskLck{task->taskMtx, std::defer_lock};
     while (true) {
         taskLck.lock();

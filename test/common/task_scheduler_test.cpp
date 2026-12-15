@@ -1,5 +1,6 @@
 #include <chrono>
 #include <future>
+#include <vector>
 
 #include "common/task_system/task_scheduler.h"
 #include "gtest/gtest.h"
@@ -41,6 +42,27 @@ TEST(TaskSchedulerTest, IndependentQueryCanRunDuringFinalization) {
         done.get();
         ASSERT_TRUE(result->isSuccess()) << result->getErrorMessage();
         EXPECT_EQ(result->getNext()->getValue(0)->getValue<int64_t>(), 42);
+    }
+}
+
+TEST(TaskSchedulerTest, ConcurrentSerialQueriesShareTheWorkerPool) {
+    main::Database db{":memory:", main::SystemConfig{64 << 20, 4}};
+    std::vector<std::future<void>> callers;
+    for (auto i = 0; i < 8; ++i) {
+        callers.emplace_back(std::async(std::launch::async, [&db, i] {
+            main::Connection conn{&db};
+            conn.setMaxNumThreadForExec(1);
+            const auto query = "UNWIND range(1, 10) AS n RETURN sum(n) + " + std::to_string(i);
+            for (auto round = 0; round < 25; ++round) {
+                auto result = conn.query(query);
+                ASSERT_TRUE(result->isSuccess()) << result->getErrorMessage();
+                ASSERT_TRUE(result->hasNext());
+                ASSERT_EQ(result->getNext()->getValue(0)->toString(), std::to_string(55 + i));
+            }
+        }));
+    }
+    for (auto& caller : callers) {
+        caller.get();
     }
 }
 
