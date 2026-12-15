@@ -1,0 +1,48 @@
+-DATASET CSV empty
+
+--
+
+-CASE SparseExtend
+-STATEMENT CREATE NODE TABLE Vertex(k INT64, PRIMARY KEY(k))
+---- ok
+-STATEMENT CREATE REL TABLE Link(FROM Vertex TO Vertex)
+---- ok
+-STATEMENT UNWIND range(0, 4096) AS i CREATE (:Vertex {k:i})
+---- ok
+-STATEMENT UNWIND [1,2,3,3,4] AS i MATCH (a:Vertex {k:0}), (b:Vertex {k:i}) CREATE (a)-[:Link]->(b)
+---- ok
+-STATEMENT UNWIND range(10, 2059) AS i MATCH (a:Vertex {k:2}), (b:Vertex {k:i}) CREATE (a)-[:Link]->(b)
+---- ok
+-STATEMENT MATCH (a:Vertex {k:3}), (b:Vertex {k:6}) CREATE (a)-[:Link]->(b)
+---- ok
+-STATEMENT CHECKPOINT
+---- ok
+
+# The selected intermediates include empty lists, a multi-vector list and a repeated path.
+-STATEMENT MATCH (a:Vertex {k:0})-[:Link]->(b:Vertex)-[:Link]->(c:Vertex) RETURN count(*), sum(c.k)
+---- 1
+2052|2120737
+-STATEMENT MATCH (a:Vertex {k:4096})-[:Link]->(b:Vertex) RETURN count(*)
+---- 1
+0
+-STATEMENT MATCH (a:Vertex {k:6})<-[:Link]-(b:Vertex)<-[:Link]-(c:Vertex) RETURN count(*), sum(c.k)
+---- 1
+2|0
+
+# Merge persistent lists with committed and transaction-local changes.
+-STATEMENT MATCH (a:Vertex {k:4}), (b:Vertex {k:9}) CREATE (a)-[:Link]->(b)
+---- ok
+-STATEMENT BEGIN TRANSACTION
+---- ok
+-STATEMENT MATCH (a:Vertex {k:1}), (b:Vertex {k:8}) CREATE (a)-[:Link]->(b)
+---- ok
+-STATEMENT MATCH (a:Vertex {k:2})-[r:Link]->(b:Vertex {k:10}) DELETE r
+---- ok
+-STATEMENT MATCH (a:Vertex {k:0})-[:Link]->(b:Vertex)-[:Link]->(c:Vertex) RETURN count(*), sum(c.k)
+---- 1
+2053|2120744
+-STATEMENT ROLLBACK
+---- ok
+-STATEMENT MATCH (a:Vertex {k:0})-[:Link]->(b:Vertex)-[:Link]->(c:Vertex) RETURN count(*), sum(c.k)
+---- 1
+2053|2120746

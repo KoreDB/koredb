@@ -80,28 +80,14 @@ void CSRNodeGroup::initializeScanState(const Transaction* transaction,
     }
 }
 
-void CSRNodeGroup::initScanForCommittedPersistent(const Transaction* transaction,
-    RelTableScanState& relScanState, CSRNodeGroupScanState& nodeGroupScanState) const {
-    // Scan the csr header chunks from disk.
+static void scanCSRHeader(const Transaction* transaction, const ChunkedCSRHeader& csrHeader,
+    const RelTableScanState& relScanState, CSRNodeGroupScanState& nodeGroupScanState) {
     ChunkState offsetState, lengthState;
-    auto& csrChunkGroup = persistentChunkGroup->cast<ChunkedCSRNodeGroup>();
-    const auto& csrHeader = csrChunkGroup.getCSRHeader();
-    // We are switching to a new node group.
-    // Initialize the scan states of a new node group for the csr header.
     csrHeader.offset->initializeScanState(offsetState, relScanState.csrOffsetColumn);
     csrHeader.length->initializeScanState(lengthState, relScanState.csrLengthColumn);
-    // Initialize the scan states of a new node group for data columns.
-    for (auto i = 0u; i < relScanState.columnIDs.size(); i++) {
-        if (relScanState.columnIDs[i] == INVALID_COLUMN_ID ||
-            relScanState.columnIDs[i] == ROW_IDX_COLUMN_ID) {
-            continue;
-        }
-        auto& chunk = persistentChunkGroup->getColumnChunk(relScanState.columnIDs[i]);
-        chunk.initializeScanState(nodeGroupScanState.chunkStates[i], relScanState.columns[i]);
-    }
     KU_ASSERT(csrHeader.offset->getNumValues() == csrHeader.length->getNumValues());
     if (relScanState.randomLookup) {
-        auto pos = relScanState.nodeIDVector->state->getSelVector()[0];
+        const auto pos = relScanState.cachedBoundNodeSelVector[relScanState.currBoundNodeIdx];
         auto nodeOffset = relScanState.nodeIDVector->readNodeOffset(pos);
         auto offsetInGroup = nodeOffset % StorageConfig::NODE_GROUP_SIZE;
         auto offsetToScanFrom = offsetInGroup == 0 ? 0 : offsetInGroup - 1;
@@ -119,6 +105,21 @@ void CSRNodeGroup::initScanForCommittedPersistent(const Transaction* transaction
             nodeGroupScanState.header->getStartCSROffset(numBoundNodes);
     }
     nodeGroupScanState.header->randomLookup = relScanState.randomLookup;
+}
+
+void CSRNodeGroup::initScanForCommittedPersistent(const Transaction* transaction,
+    RelTableScanState& relScanState, CSRNodeGroupScanState& nodeGroupScanState) const {
+    // Initialize the scan states of a new node group for data columns.
+    for (auto i = 0u; i < relScanState.columnIDs.size(); i++) {
+        if (relScanState.columnIDs[i] == INVALID_COLUMN_ID ||
+            relScanState.columnIDs[i] == ROW_IDX_COLUMN_ID) {
+            continue;
+        }
+        auto& chunk = persistentChunkGroup->getColumnChunk(relScanState.columnIDs[i]);
+        chunk.initializeScanState(nodeGroupScanState.chunkStates[i], relScanState.columns[i]);
+    }
+    const auto& csrHeader = persistentChunkGroup->cast<ChunkedCSRNodeGroup>().getCSRHeader();
+    scanCSRHeader(transaction, csrHeader, relScanState, nodeGroupScanState);
 }
 
 void CSRNodeGroup::initScanForCommittedInMem(RelTableScanState& relScanState,
@@ -169,6 +170,24 @@ NodeGroupScanResult CSRNodeGroup::scanCommittedPersistent(const Transaction* tra
     if (tableState.cachedBoundNodeSelVector.getSelSize() == 1) {
         // Note that we don't apply cache when there is only one bound node.
         return scanCommittedPersistentWithoutCache(transaction, tableState, nodeGroupScanState);
+    }
+    if (tableState.randomLookup) {
+        // Each lookup only materializes one header entry. Finish all batches of a long list
+        // before moving to the next selected node, including when some lists are empty.
+        while (tableState.currBoundNodeIdx < tableState.cachedBoundNodeSelVector.getSelSize()) {
+            auto result =
+                scanCommittedPersistentWithoutCache(transaction, tableState, nodeGroupScanState);
+            if (result != NODE_GROUP_SCAN_EMPTY_RESULT) {
+                return result;
+            }
+            if (++tableState.currBoundNodeIdx == tableState.cachedBoundNodeSelVector.getSelSize()) {
+                break;
+            }
+            nodeGroupScanState.nextRowToScan = 0;
+            const auto& header = persistentChunkGroup->cast<ChunkedCSRNodeGroup>().getCSRHeader();
+            scanCSRHeader(transaction, header, tableState, nodeGroupScanState);
+        }
+        return NODE_GROUP_SCAN_EMPTY_RESULT;
     }
     return scanCommittedPersistentWithCache(transaction, tableState, nodeGroupScanState);
 }

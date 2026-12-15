@@ -2,6 +2,7 @@
 
 #include "binder/expression/expression_util.h"
 #include "processor/execution_context.h"
+#include "processor/operator/scan/scan_node_table.h"
 #include "storage/local_storage/local_rel_table.h"
 
 using namespace koredb::common;
@@ -61,13 +62,27 @@ void ScanRelTableInfo::initScanState(TableScanState& scanState,
     initScanStateVectors(scanState, outVectors, context->getMemoryManager());
 }
 
+static bool useRandomLookup(PhysicalOperator& child) {
+    if (child.getOperatorType() == PhysicalOperatorType::PRIMARY_KEY_SCAN_NODE_TABLE) {
+        return true;
+    }
+    if (child.getOperatorType() != PhysicalOperatorType::SCAN_NODE_TABLE) {
+        return false;
+    }
+    // A single-table extend has one bound node table. Its join mask is complete before
+    // this pipeline starts. Only pay per-list lookup costs for small sets of bound nodes.
+    constexpr auto MAX_RANDOM_LOOKUPS = 256;
+    const auto mask = child.constCast<ScanNodeTable>().getSharedState(0).getSemiMask();
+    return mask->isEnabled() && mask->getNumMaskedNodes() <= MAX_RANDOM_LOOKUPS;
+}
+
 void ScanRelTable::initLocalStateInternal(ResultSet* resultSet, ExecutionContext* context) {
     ScanTable::initLocalStateInternal(resultSet, context);
     auto clientContext = context->clientContext;
     auto boundNodeIDVector = resultSet->getValueVector(opInfo.nodeIDPos).get();
     auto nbrNodeIDVector = outVectors[0];
     scanState = std::make_unique<RelTableScanState>(*clientContext->getMemoryManager(),
-        boundNodeIDVector, outVectors, nbrNodeIDVector->state);
+        boundNodeIDVector, outVectors, nbrNodeIDVector->state, useRandomLookup(*children[0]));
     tableInfo.initScanState(*scanState, outVectors, clientContext);
 }
 
