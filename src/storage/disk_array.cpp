@@ -1,5 +1,7 @@
 #include "storage/disk_array.h"
 
+#include <algorithm>
+
 #include "common/exception/runtime.h"
 #include "common/string_format.h"
 #include "common/types/types.h"
@@ -31,9 +33,21 @@ PageStorageInfo::PageStorageInfo(uint64_t elementSize)
     KU_ASSERT(elementSize <= KOREDB_PAGE_SIZE);
 }
 
-PIPWrapper::PIPWrapper(const FileHandle& fileHandle, page_idx_t pipPageIdx)
+PIPWrapper::PIPWrapper(const FileHandle& fileHandle, page_idx_t pipPageIdx, uint64_t numPages)
     : pipPageIdx(pipPageIdx) {
-    fileHandle.readPageFromDisk(reinterpret_cast<uint8_t*>(&pipContents), pipPageIdx);
+    KU_ASSERT(numPages <= NUM_PAGE_IDXS_PER_PIP);
+    PIP page;
+    fileHandle.readPageFromDisk(reinterpret_cast<uint8_t*>(&page), pipPageIdx);
+    nextPipPageIdx = page.nextPipPageIdx;
+    pageIdxs.assign(page.pageIdxs, page.pageIdxs + numPages);
+}
+
+void PIPWrapper::writeToPage(uint8_t* frame) const {
+    KU_ASSERT(pageIdxs.size() <= NUM_PAGE_IDXS_PER_PIP);
+    PIP page;
+    page.nextPipPageIdx = nextPipPageIdx;
+    std::copy(pageIdxs.begin(), pageIdxs.end(), page.pageIdxs);
+    memcpy(frame, &page, sizeof(page));
 }
 
 DiskArrayInternal::DiskArrayInternal(FileHandle& fileHandle,
@@ -42,11 +56,15 @@ DiskArrayInternal::DiskArrayInternal(FileHandle& fileHandle,
     : storageInfo{elementSize}, fileHandle(fileHandle), header{headerForReadTrx},
       headerForWriteTrx{headerForWriteTrx}, hasTransactionalUpdates{false}, shadowFile{shadowFile},
       lastAPPageIdx{INVALID_PAGE_IDX}, lastPageOnDisk{INVALID_PAGE_IDX} {
-    if (this->header.firstPIPPageIdx != ShadowUtils::NULL_PAGE_IDX) {
-        pips.emplace_back(fileHandle, header.firstPIPPageIdx);
-        while (pips[pips.size() - 1].pipContents.nextPipPageIdx != ShadowUtils::NULL_PAGE_IDX) {
-            pips.emplace_back(fileHandle, pips[pips.size() - 1].pipContents.nextPipPageIdx);
+    auto next = header.firstPIPPageIdx;
+    for (auto remaining = getNumAPs(header); remaining > 0;) {
+        if (next == ShadowUtils::NULL_PAGE_IDX) {
+            throw RuntimeException("Incomplete page index chain in disk array.");
         }
+        const auto count = std::min(remaining, NUM_PAGE_IDXS_PER_PIP);
+        pips.emplace_back(fileHandle, next, count);
+        next = pips.back().nextPipPageIdx;
+        remaining -= count;
     }
     // If bypassing the WAL is disabled, just leave the lastPageOnDisk as invalid, as then all pages
     // will be treated as updates to existing ones
@@ -158,17 +176,17 @@ void DiskArrayInternal::setNextPIPPageIDxOfPIPNoLock(uint64_t pipIdxOfPreviousPI
     if (pipIdxOfPreviousPIP == UINT64_MAX) {
         headerForWriteTrx.firstPIPPageIdx = nextPIPPageIdx;
     } else if (pips.empty()) {
-        pipUpdates.newPIPs[pipIdxOfPreviousPIP].pipContents.nextPipPageIdx = nextPIPPageIdx;
+        pipUpdates.newPIPs[pipIdxOfPreviousPIP].nextPipPageIdx = nextPIPPageIdx;
     } else {
         if (!pipUpdates.updatedLastPIP.has_value()) {
             pipUpdates.updatedLastPIP = std::make_optional(pips[pipIdxOfPreviousPIP]);
         }
         if (pipIdxOfPreviousPIP == pips.size() - 1) {
-            pipUpdates.updatedLastPIP->pipContents.nextPipPageIdx = nextPIPPageIdx;
+            pipUpdates.updatedLastPIP->nextPipPageIdx = nextPIPPageIdx;
         } else {
             KU_ASSERT(pipIdxOfPreviousPIP >= pips.size() &&
                       pipUpdates.newPIPs.size() > pipIdxOfPreviousPIP - pips.size());
-            pipUpdates.newPIPs[pipIdxOfPreviousPIP - pips.size()].pipContents.nextPipPageIdx =
+            pipUpdates.newPIPs[pipIdxOfPreviousPIP - pips.size()].nextPipPageIdx =
                 nextPIPPageIdx;
         }
     }
@@ -177,12 +195,12 @@ void DiskArrayInternal::setNextPIPPageIDxOfPIPNoLock(uint64_t pipIdxOfPreviousPI
 page_idx_t DiskArrayInternal::getAPPageIdxNoLock(page_idx_t apIdx, TransactionType trxType) {
     auto [pipIdx, offsetInPIP] = StorageUtils::getQuotientRemainder(apIdx, NUM_PAGE_IDXS_PER_PIP);
     if ((trxType != TransactionType::CHECKPOINT) || !hasPIPUpdatesNoLock(pipIdx)) {
-        return pips[pipIdx].pipContents.pageIdxs[offsetInPIP];
+        return pips[pipIdx].pageIdxs[offsetInPIP];
     } else if (pipIdx == pips.size() - 1 && pipUpdates.updatedLastPIP) {
-        return pipUpdates.updatedLastPIP->pipContents.pageIdxs[offsetInPIP];
+        return pipUpdates.updatedLastPIP->pageIdxs[offsetInPIP];
     } else {
         KU_ASSERT(pipIdx >= pips.size() && pipIdx - pips.size() < pipUpdates.newPIPs.size());
-        return pipUpdates.newPIPs[pipIdx - pips.size()].pipContents.pageIdxs[offsetInPIP];
+        return pipUpdates.newPIPs[pipIdx - pips.size()].pageIdxs[offsetInPIP];
     }
 }
 
@@ -203,10 +221,8 @@ void DiskArrayInternal::checkpointOrRollbackInMemoryIfNecessaryNoLock(bool isChe
         return;
     }
     if (pipUpdates.updatedLastPIP.has_value()) {
-        // Note: This should not cause a memory leak because PIPWrapper is a struct. So we
-        // should overwrite the previous PIPWrapper's memory.
         if (isCheckpoint) {
-            pips.back() = *pipUpdates.updatedLastPIP;
+            pips.back() = std::move(*pipUpdates.updatedLastPIP);
         }
         clearWALPageVersionAndRemovePageFromFrameIfNecessary(pips.back().pipPageIdx);
     }
@@ -214,7 +230,7 @@ void DiskArrayInternal::checkpointOrRollbackInMemoryIfNecessaryNoLock(bool isChe
     for (auto& newPIP : pipUpdates.newPIPs) {
         clearWALPageVersionAndRemovePageFromFrameIfNecessary(newPIP.pipPageIdx);
         if (isCheckpoint) {
-            pips.emplace_back(newPIP);
+            pips.emplace_back(std::move(newPIP));
         }
     }
     // Note that we already updated the header to its correct state above.
@@ -228,19 +244,17 @@ void DiskArrayInternal::checkpointOrRollbackInMemoryIfNecessaryNoLock(bool isChe
 void DiskArrayInternal::checkpoint() {
     if (pipUpdates.updatedLastPIP.has_value()) {
         ShadowUtils::updatePage(fileHandle, pipUpdates.updatedLastPIP->pipPageIdx, true,
-            *shadowFile, [&](auto* frame) {
-                memcpy(frame, &pipUpdates.updatedLastPIP->pipContents, sizeof(PIP));
-            });
+            *shadowFile, [&](auto* frame) { pipUpdates.updatedLastPIP->writeToPage(frame); });
     }
     for (auto& newPIP : pipUpdates.newPIPs) {
         ShadowUtils::updatePage(fileHandle, newPIP.pipPageIdx, true, *shadowFile,
-            [&](auto* frame) { memcpy(frame, &newPIP.pipContents, sizeof(PIP)); });
+            [&](auto* frame) { newPIP.writeToPage(frame); });
     }
 }
 
 void DiskArrayInternal::reclaimStorage(PageAllocator& pageAllocator) const {
     for (auto& pip : pips) {
-        for (auto pageIdx : pip.pipContents.pageIdxs) {
+        for (auto pageIdx : pip.pageIdxs) {
             if (pageIdx != ShadowUtils::NULL_PAGE_IDX) {
                 pageAllocator.freePage(pageIdx);
             }
@@ -279,10 +293,8 @@ DiskArrayInternal::getAPPageIdxAndAddAPToPIPIfNecessaryForWriteTrxNoLock(
         page_idx_t newAPPageIdx = pageAllocator.allocatePage();
         // We need to create a new array page and then add its apPageIdx (newAPPageIdx variable) to
         // an appropriate PIP.
-        auto pipIdxAndOffsetOfNewAP =
-            StorageUtils::getQuotientRemainder(apIdx, NUM_PAGE_IDXS_PER_PIP);
-        uint64_t pipIdx = pipIdxAndOffsetOfNewAP.first;
-        uint64_t offsetOfNewAPInPIP = pipIdxAndOffsetOfNewAP.second;
+        auto [pipIdx, offset] = StorageUtils::getQuotientRemainder(apIdx, NUM_PAGE_IDXS_PER_PIP);
+        PIPWrapper* target;
         if (pipIdx < pips.size()) {
             KU_ASSERT(pipIdx == pips.size() - 1);
             // We do not need to insert a new pip and we need to add newAPPageIdx to a PIP that
@@ -290,20 +302,21 @@ DiskArrayInternal::getAPPageIdxAndAddAPToPIPIfNecessaryForWriteTrxNoLock(
             if (!pipUpdates.updatedLastPIP.has_value()) {
                 pipUpdates.updatedLastPIP = std::make_optional(pips[pipIdx]);
             }
-            pipUpdates.updatedLastPIP->pipContents.pageIdxs[offsetOfNewAPInPIP] = newAPPageIdx;
+            target = &*pipUpdates.updatedLastPIP;
         } else if ((pipIdx - pips.size()) < pipUpdates.newPIPs.size()) {
             // We do not need to insert a new PIP and we need to add newAPPageIdx to a new PIP that
             // already got created after this transaction started.
-            auto& pip = pipUpdates.newPIPs[pipIdx - pips.size()];
-            pip.pipContents.pageIdxs[offsetOfNewAPInPIP] = newAPPageIdx;
+            target = &pipUpdates.newPIPs[pipIdx - pips.size()];
         } else {
             // We need to create a new PIP and make the previous PIP (or the header) point to it.
             page_idx_t pipPageIdx = pageAllocator.allocatePage();
             pipUpdates.newPIPs.emplace_back(pipPageIdx);
             uint64_t pipIdxOfPreviousPIP = pipIdx - 1;
             setNextPIPPageIDxOfPIPNoLock(pipIdxOfPreviousPIP, pipPageIdx);
-            pipUpdates.newPIPs.back().pipContents.pageIdxs[offsetOfNewAPInPIP] = newAPPageIdx;
+            target = &pipUpdates.newPIPs.back();
         }
+        KU_ASSERT(target->pageIdxs.size() == offset);
+        target->pageIdxs.push_back(newAPPageIdx);
         return std::make_pair(newAPPageIdx, true /* inserting a new ap page */);
     }
 }

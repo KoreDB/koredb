@@ -1,4 +1,6 @@
+#include <array>
 #include <cstdint>
+#include <cstring>
 #include <filesystem>
 #include <future>
 #include <limits>
@@ -37,6 +39,7 @@
 #include "storage/buffer_manager/buffer_manager.h"
 #include "storage/buffer_manager/memory_manager.h"
 #include "storage/buffer_manager/spiller.h"
+#include "storage/disk_array.h"
 #include "storage/enums/residency_state.h"
 #include "storage/storage_manager.h"
 #include "storage/table/chunked_node_group.h"
@@ -2544,6 +2547,56 @@ public:
         return TestHelper::appendKoreDBRootPath("dataset/empty-db/");
     }
 };
+
+TEST_F(EmptyBufferManagerTest, DiskArrayLoadsFullAndPartialIndexPages) {
+    if (inMemMode) {
+        GTEST_SKIP();
+    }
+    auto* fh = getBufferManager(*database)->getFileHandle(databasePath + ".array",
+        FileHandle::O_PERSISTENT_FILE_CREATE_NOT_EXISTS, getFileSystem(*database),
+        getClientContext(*conn));
+
+    // Use one element per array page and cross a page-index boundary.
+    using Element = std::array<uint8_t, KOREDB_PAGE_SIZE>;
+    constexpr page_idx_t count = NUM_PAGE_IDXS_PER_PIP + 2;
+    fh->addNewPages(count + 2);
+    PIPWrapper first(0);
+    first.nextPipPageIdx = 1;
+    PIPWrapper tail(1);
+    for (page_idx_t i = 0; i < count; ++i) {
+        auto& pip = i < NUM_PAGE_IDXS_PER_PIP ? first : tail;
+        pip.pageIdxs.push_back(i + 2);
+    }
+    Element page{};
+    first.writeToPage(page.data());
+    fh->writePageToFile(page.data(), 0);
+    tail.writeToPage(page.data());
+    fh->writePageToFile(page.data(), 1);
+    PIP encoded;
+    std::memcpy(&encoded, page.data(), sizeof(encoded));
+    ASSERT_EQ(encoded.nextPipPageIdx, ShadowUtils::NULL_PAGE_IDX);
+    ASSERT_EQ(encoded.pageIdxs[0], count);
+    ASSERT_EQ(encoded.pageIdxs[1], count + 1);
+    for (size_t i = 2; i < NUM_PAGE_IDXS_PER_PIP; ++i) {
+        ASSERT_EQ(encoded.pageIdxs[i], ShadowUtils::NULL_PAGE_IDX);
+    }
+    const PIPWrapper loadedTail(*fh, 1, 2);
+    ASSERT_EQ(loadedTail.pageIdxs, tail.pageIdxs);
+    for (page_idx_t i = count - 3; i < count; ++i) {
+        page.fill(static_cast<uint8_t>(i));
+        fh->writePageToFile(page.data(), i + 2);
+    }
+
+    DiskArrayHeader header;
+    header.firstPIPPageIdx = 0;
+    header.numElements = count;
+    auto writeHeader = header;
+    DiskArray<Element> array(*fh, header, writeHeader, nullptr);
+    for (page_idx_t i = count - 3; i < count; ++i) {
+        page.fill(static_cast<uint8_t>(i));
+        ASSERT_EQ(array.get(i, &transaction::DUMMY_TRANSACTION), page);
+    }
+}
 
 TEST_F(EmptyBufferManagerTest, TestSpillToDiskMemoryUsage) {
     if (inMemMode) {

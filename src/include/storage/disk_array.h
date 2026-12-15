@@ -5,6 +5,7 @@
 #include <mutex>
 #include <optional>
 #include <shared_mutex>
+#include <vector>
 
 #include "common/copy_constructors.h"
 #include "common/types/types.h"
@@ -44,7 +45,7 @@ struct PageStorageInfo {
     uint64_t numElementsPerPage;
 };
 
-// TODO(bmwinger): this should use the memoryManager
+// Fixed-size on-disk page. Unused entries must remain NULL_PAGE_IDX.
 struct PIP {
     PIP() : nextPipPageIdx{ShadowUtils::NULL_PAGE_IDX}, pageIdxs{} {
         for (auto& pageIdx : pageIdxs) {
@@ -57,13 +58,18 @@ struct PIP {
 };
 static_assert(sizeof(PIP) == common::KOREDB_PAGE_SIZE);
 
+// Most index partitions only use a few entries of their final PIP. Keep just
+// those entries in memory, including in the copy made during a checkpoint.
 struct PIPWrapper {
-    PIPWrapper(const FileHandle& fileHandle, common::page_idx_t pipPageIdx);
+    PIPWrapper(const FileHandle& fileHandle, common::page_idx_t pipPageIdx, uint64_t numPages);
 
     explicit PIPWrapper(common::page_idx_t pipPageIdx) : pipPageIdx(pipPageIdx) {}
 
+    void writeToPage(uint8_t* frame) const;
+
     common::page_idx_t pipPageIdx;
-    PIP pipContents;
+    common::page_idx_t nextPipPageIdx = ShadowUtils::NULL_PAGE_IDX;
+    std::vector<common::page_idx_t> pageIdxs;
 };
 
 struct PIPUpdates {
