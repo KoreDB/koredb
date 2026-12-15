@@ -4,6 +4,49 @@ This document describes the query resource-limit features (timeout and memory) t
 **partial results** instead of failing, and the **out-of-core spilling** foundation they build
 toward. It also records the design and the accounting constraints for the remaining spilling work.
 
+## Reading files larger than the buffer pool
+
+Open a persistent database with a finite `SystemConfig::bufferPoolSize`. The database
+file holds the full dataset. The buffer manager keeps a working set of pages in memory
+and can evict pages and reload them on demand. A newly loaded page read optimistically
+gets cold priority. Accessing it again gives it a second chance on the clock sweep.
+Both priorities share one pool. The operating system can also cache file data.
+
+The pool budget covers managed buffers. Runtime state, index metadata, application
+objects and the OS file cache have separate costs. Large transactions can retain
+uncommitted index entries. Use bounded transactions with checkpoints between them
+when the whole import need not be atomic. A failed later batch leaves earlier commits
+intact. A single large `COPY` can still exhaust a small pool.
+
+### Reproducing the bounded-memory test
+
+Build the `bounded_memory` target in a Release build with `BUILD_TESTS=ON`.
+`ctest --test-dir <build>/test/storage -R BoundedMemory --output-on-failure`
+runs the 10 MB round trip. The executable also accepts 100 MB. Both sizes are decimal.
+
+The test generates one CSV larger than twice the budget, scans it with one `LOAD FROM`,
+then copies 131,072 rows per transaction into an indexed table. It checkpoints each
+batch, closes the database, reopens it and checks counts, sums, two full payload
+checksums and indexed lookups across batch boundaries. A partial result fails the test.
+
+Run the following commands in a new scratch directory with the executable on `PATH`.
+The `write` command keeps both `items.db` and `items.db.csv` for independent readers.
+Use a different filename for each size.
+
+```bash
+bounded_memory write items.db 10
+bounded_memory read items.db 10
+bounded_memory roundtrip large.db 100
+```
+
+On Windows, `python /path/to/scripts/test-bounded-memory-windows.py /path/to/bounded_memory.exe items.db 10 --repeat 5`
+requires `pywin32`. It starts each native CSV scan and database read in a fresh suspended
+process, applies a Job Object private commit limit and a hard working set maximum, and
+checks both measured peaks. The native readers leave headroom for code and metadata
+by using a 1 MiB pool at 10 MB and a 64 MiB pool at 100 MB. The OS limits cover the
+reader process. Fixture generation, batched writes, the Python supervisor and the
+system file cache are outside those limits.
+
 ## Motivation
 
 Complex queries (especially many-to-many joins) can grow intermediate state until the query either
