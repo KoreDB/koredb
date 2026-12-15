@@ -1,5 +1,5 @@
 {
-  "name": "@koredb/wasm",
+  "name": "@koredb/koredb-wasm",
   "version": "0.0.1",
   "description": "Official WebAssembly build of KoreDB in-process property graph database management system.",
   "main": "index.js",
@@ -10,32 +10,26 @@
   },
   "exports": {
     ".": {
-      "import": "./index.js",
-      "require": "./index.js"
+      "node": "./nodejs/index.js",
+      "default": "./index.js"
     },
     "./sync": {
-      "import": "./sync/index.js",
-      "require": "./sync/index.js"
+      "node": "./nodejs/sync/index.js",
+      "default": "./sync/index.js"
     },
-    "./multithreaded": {
-      "import": "./multithreaded/index.js",
-      "require": "./multithreaded/index.js"
-    },
-    "./multithreaded/sync": {
-      "import": "./multithreaded/sync/index.js",
-      "require": "./multithreaded/sync/index.js"
-    },
-    "./nodejs": {
-      "require": "./nodejs/index.js"
-    },
-    "./nodejs/sync": {
-      "require": "./nodejs/sync/index.js"
-    }
+    "./multithreaded": "./multithreaded/index.js",
+    "./multithreaded/sync": "./multithreaded/sync/index.js",
+    "./nodejs": "./nodejs/index.js",
+    "./nodejs/sync": "./nodejs/sync/index.js",
+    "./koredb_wasm_worker.js": "./koredb_wasm_worker.js",
+    "./multithreaded/koredb_wasm_worker.js": "./multithreaded/koredb_wasm_worker.js"
   },
   "scripts": {
     "test": "mocha test --timeout 20000",
+    "test:browser": "node --test browser.test.mjs",
     "clean": "node clean.js",
-    "build": "node build.mjs"
+    "build": "node build.mjs",
+    "package": "node package.mjs"
   },
   "author": "KoreDB Team",
   "license": "MIT",
@@ -43,11 +37,15 @@
     "chai": "^4.4.1",
     "esbuild": "0.24.2",
     "mocha": "^10.4.0",
+    "playwright-core": "1.66.0",
     "tmp": "^0.2.3"
   },
   "dependencies": {
     "threads": "^1.7.0",
     "tiny-worker": "^2.3.0",
     "uuid": "^11.0.3"
+  },
+  "publishConfig": {
+    "access": "public"
   }
 }

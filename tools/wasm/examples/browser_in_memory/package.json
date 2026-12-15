@@ -1,16 +1,17 @@
 {
-  "name": "kuzu-wasm-example-browser",
+  "name": "koredb-wasm-example-browser",
   "version": "0.0.1",
   "main": "index.js",
   "scripts": {
     "bootstrap": "node bootstrap.js",
     "serve": "node index.js"
   },
-  "author": "Kùzu Team",
+  "author": "KoreDB Team",
   "license": "MIT",
   "description": "",
   "dependencies": {
     "express": "^4.21.2",
-    "kuzu-wasm": "^0.8.0"
-  }
+    "@koredb/koredb-wasm": "file:../../package"
+  },
+  "private": true
 }

@@ -1,7 +1,10 @@
-# Kuzu WebAssembly Node.js Example
-This example demonstrates how to use the Kuzu WebAssembly build in a Node.js environment. The example uses the asynchronous JavaScript API to interact with the WebAssembly module.
+# KoreDB WebAssembly Node.js Example
+This example demonstrates how to use the KoreDB WebAssembly build in a Node.js environment. The example uses the asynchronous JavaScript API to interact with the WebAssembly module.
 
 ## Usage
+
+Build the package first with `npm ci && npm run build` in `tools/wasm`.
+
 ### Install Dependencies
 ```bash
 npm i

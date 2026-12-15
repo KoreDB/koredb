@@ -8,8 +8,13 @@ class koredb {
     this._koredb = null;
   }
 
-  async init() {
-    this._koredb = await koredb_wasm();
+  async init(workerPath) {
+    // ES modules have no document.currentScript. Pthreads need a classic script
+    // that can bootstrap Emscripten in a dedicated worker.
+    if (!workerPath && typeof importMeta !== "undefined" && typeof document !== "undefined") {
+      workerPath = new URL("../koredb_wasm_worker.js", importMeta.url).href;
+    }
+    this._koredb = await koredb_wasm(workerPath ? { mainScriptUrlOrBlob: workerPath } : {});
   }
 
   checkInit() {

@@ -67,7 +67,7 @@ class Connection {
    */
   setQueryTimeout(timeout) {
     this._checkConnection();
-    this._connection.setQueryTimeout(timeout);
+    this._connection.setQueryTimeOut(timeout);
   }
 
   /**

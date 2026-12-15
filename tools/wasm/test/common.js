@@ -22,8 +22,8 @@ const initTests = async () => {
 
   const dbPath = path.join(tmpPath, "db.kz");
   await koredb.init();
-  const db = new koredb.Database(dbPath, 1 << 30 /* 1GB */);
-  const conn = new koredb.Connection(db, 4);
+  global.db = new koredb.Database(dbPath, 1 << 30 /* 1GB */);
+  global.conn = new koredb.Connection(db, 4);
 
   const schema = (await fs.readFile("../../dataset/tinysnb/schema.cypher"))
     .toString()
@@ -55,13 +55,11 @@ const initTests = async () => {
   );
 
   global.dbPath = dbPath;
-  global.db = db;
-  global.conn = conn;
 };
 
 const cleanup = async () => {
-  await conn.close();
-  await db.close();
+  await global.conn?.close();
+  await global.db?.close();
   await koredb.close();
 };
 

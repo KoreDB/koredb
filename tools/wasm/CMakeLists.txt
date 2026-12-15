@@ -16,11 +16,17 @@ file(GLOB JS_SOURCE_FILES ./src_js/*)
 
 target_link_libraries(koredb_wasm PRIVATE koredb)
 
+if(WASM_NODEFS)
+    set(WASM_VARIANT nodejs)
+elseif(SINGLE_THREADED)
+    set(WASM_VARIANT single)
+else()
+    set(WASM_VARIANT multithreaded)
+endif()
+set(WASM_OUTPUT_DIR "${CMAKE_CURRENT_SOURCE_DIR}/build/${WASM_VARIANT}")
 set_target_properties(koredb_wasm
     PROPERTIES
-    LIBRARY_OUTPUT_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/build/koredb"
-    RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/build/koredb"
-    ARCHIVE_OUTPUT_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/build/koredb"
+    RUNTIME_OUTPUT_DIRECTORY "${WASM_OUTPUT_DIR}/koredb"
 )
 
-file(COPY ${JS_SOURCE_FILES} DESTINATION  "${CMAKE_CURRENT_SOURCE_DIR}/build")
+file(COPY ${JS_SOURCE_FILES} DESTINATION "${WASM_OUTPUT_DIR}")

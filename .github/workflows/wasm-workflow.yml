@@ -6,21 +6,56 @@ on:
 jobs:
   build-wasm:
     runs-on: ubuntu-24.04
+    container: emscripten/emsdk:4.0.23
+    defaults:
+      run:
+        working-directory: tools/wasm
     steps:
       - uses: actions/checkout@v4
+        with:
+          submodules: true
 
       - name: Install dependencies
-        working-directory: tools/wasm
-        run: npm i
-      
+        run: npm ci
+
       - name: Build WebAssembly package
-        working-directory: tools/wasm
+        run: npm run build
+
+      - name: Test WebAssembly API
+        run: npm test
+
+      - name: Test the packaged module outside the source tree
         run: |
-          source /home/runner/emsdk/emsdk_env.sh
-          npm run build
+          smoke_dir=$(mktemp -d)
+          npm install --prefix "$smoke_dir" --ignore-scripts "$PWD/koredb-wasm.tar.gz"
+          cp smoke.mjs "$smoke_dir/"
+          node "$smoke_dir/smoke.mjs"
+          npm publish koredb-wasm.tar.gz --access public --dry-run
 
       - uses: actions/upload-artifact@v4
         with:
           name: koredb-deploy-wasm
           path: tools/wasm/koredb-wasm.tar.gz
+          if-no-files-found: error
           retention-days: 1
+
+  test-browser:
+    needs: build-wasm
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: tools/wasm
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/download-artifact@v4
+        with:
+          name: koredb-deploy-wasm
+          path: tools/wasm
+      - name: Test the packaged browser modules in Chrome
+        run: |
+          npm ci
+          tar -xzf koredb-wasm.tar.gz
+          npm run test:browser

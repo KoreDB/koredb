@@ -378,6 +378,7 @@ jobs:
     name: webassembly build & test
     needs: [ sanity-checks, generate-binary-datasets ]
     runs-on: ubuntu-24.04
+    container: emscripten/emsdk:4.0.23
     env:
       WERROR: 0
       TEST_JOBS: 4
@@ -396,13 +397,11 @@ jobs:
 
       - name: Install dependencies
         working-directory: tools/wasm
-        run: npm i
+        run: npm ci
 
       - name: Build WebAssembly package
         working-directory: tools/wasm
-        run: |
-          source /home/runner/emsdk/emsdk_env.sh
-          npm run build
+        run: npm run build
 
       - name: API test
         working-directory: tools/wasm
@@ -412,15 +411,10 @@ jobs:
         run: make clean
 
       - name: Kernel build & test
-        run: |
-          ln -s /home/runner/ldbc-1-csv dataset/ldbc-1/csv
-          source /home/runner/emsdk/emsdk_env.sh
-          make wasmtest
+        run: make wasmtest
 
       - name: Kernel build & test in memory
-        run: |
-          source /home/runner/emsdk/emsdk_env.sh
-          make wasmtest
+        run: make wasmtest
         env:
           IN_MEM_MODE: true
 
@@ -429,7 +423,6 @@ jobs:
           SINGLE_THREADED: true
         run: |
           make clean
-          source /home/runner/emsdk/emsdk_env.sh
           make wasmtest
 
   rust-build-test:

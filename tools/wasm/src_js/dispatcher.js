@@ -32,30 +32,33 @@ class Dispatcher {
     return `${basePath}/koredb_wasm_worker.js`;
   }
 
-  async init() {
+  async startWorker() {
     const workerUrl = this.getWorkerPath();
-    this.worker = await spawn(new Worker(workerUrl), { timeout: 60000 });
-    const res = await this.worker.init();
-    if (res.isSuccess) {
-      return res;
-    } else {
-      throw new Error(res.error);
+    const worker = await spawn(new Worker(workerUrl), { timeout: 60000 });
+    try {
+      const res = await worker.init();
+      if (!res.isSuccess) throw new Error(res.error);
+      return worker;
+    } catch (error) {
+      await Thread.terminate(worker);
+      throw error;
     }
   }
 
   async close() {
-    if (this.worker) {
-      await Thread.terminate(this.worker);
-    }
+    const pending = this.worker;
+    this.worker = null;
+    if (pending) await Thread.terminate(await pending);
   }
 
-  async getWorker() {
+  getWorker() {
+    // Share startup across explicit init calls and lazy concurrent queries.
     if (!this.worker) {
-      if (!this.workerInitPromise) {
-        this.workerInitPromise = this.init();
-      }
-      await this.workerInitPromise;
-      delete this.workerInitPromise;
+      const pending = this.startWorker().catch((error) => {
+        if (this.worker === pending) this.worker = null;
+        throw error;
+      });
+      this.worker = pending;
     }
     return this.worker;
   }

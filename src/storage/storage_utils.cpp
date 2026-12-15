@@ -1,6 +1,24 @@
 #include "storage/storage_utils.h"
 
+#include <algorithm>
 #include <filesystem>
+
+#ifdef __EMSCRIPTEN__
+#include <cstdlib>
+
+#include <emscripten.h>
+
+// NODERAWFS exposes drive paths, which WASM's POSIX getcwd rejects on Windows.
+EM_JS_DEPS(resolveNodePath, "$stringToNewUTF8,$UTF8ToString");
+// clang-format off
+EM_JS(char*, resolveNodePath, (const char* path), {
+    if (typeof process !== 'object' || process.platform !== 'win32') {
+        return 0;
+    }
+    return stringToNewUTF8(require('path').resolve(UTF8ToString(path)));
+});
+// clang-format on
+#endif
 
 #include "common/null_buffer.h"
 #include "common/string_format.h"
@@ -58,6 +76,14 @@ std::string StorageUtils::expandPath(const main::ClientContext* context, const s
             context->getCurrentSetting(main::HomeDirectorySetting::name).getValue<std::string>() +
             fullPath.substr(1);
     }
+#ifdef __EMSCRIPTEN__
+    if (auto resolved = resolveNodePath(fullPath.c_str())) {
+        fullPath = resolved;
+        std::free(resolved);
+        std::replace(fullPath.begin(), fullPath.end(), '\\', '/');
+        return fullPath;
+    }
+#endif
     // Normalize the path to resolve '.' and '..'
     std::filesystem::path normalizedPath = std::filesystem::absolute(fullPath).lexically_normal();
     return normalizedPath.string();

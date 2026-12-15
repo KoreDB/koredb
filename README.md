@@ -33,6 +33,10 @@ For background on the upstream project, see the [Kuzu Blog](https://kuzudb.githu
 Install the Node.js package with `npm install @koredb/koredb` and import it with
 `require("@koredb/koredb")` or `import { Database, Connection } from "@koredb/koredb"`.
 
+Install the [WebAssembly package](tools/wasm/README.md) with
+`npm install @koredb/koredb-wasm`. Use `import koredb from "@koredb/koredb-wasm"`
+in a browser or `require("@koredb/koredb-wasm/nodejs")` in Node.js.
+
 Install the Python package from PyPI:
 
 The Python package supports standard CPython 3.12 and later. Published wheels use
