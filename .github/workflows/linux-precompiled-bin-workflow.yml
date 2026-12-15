@@ -21,18 +21,18 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Build precompiled binaries
         run: |
-          make NUM_THREADS=$(nproc)
+          make NUM_THREADS=$(nproc) EXTRA_CMAKE_FLAGS=-DCMAKE_INSTALL_LIBDIR=lib
           make install
 
       - name: Collect artifacts
         run: |
           mv install/include/koredb.h .
           mv install/include/koredb.hpp .
-          mv install/lib64/libkoredb.so .
+          mv install/lib/libkoredb.so .
           mv install/bin/koredb .
 
       - name: Create tarball
@@ -40,13 +40,13 @@ jobs:
           tar -czvf libkoredb-linux-x86_64.tar.gz koredb.h koredb.hpp libkoredb.so
           tar -czvf koredb_cli-linux-x86_64.tar.gz koredb
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: libkoredb-linux-x86_64
           path: libkoredb-linux-x86_64.tar.gz
           retention-days: 1
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: koredb_cli-linux-x86_64
           path: koredb_cli-linux-x86_64.tar.gz
@@ -64,18 +64,18 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Build precompiled binaries
         run: |
-          make NUM_THREADS=$(nproc)
+          make NUM_THREADS=$(nproc) EXTRA_CMAKE_FLAGS=-DCMAKE_INSTALL_LIBDIR=lib
           make install
 
       - name: Collect artifacts
         run: |
           mv install/include/koredb.h .
           mv install/include/koredb.hpp .
-          mv install/lib64/libkoredb.so .
+          mv install/lib/libkoredb.so .
           mv install/bin/koredb .
 
       - name: Create tarball
@@ -83,13 +83,13 @@ jobs:
           tar -czvf libkoredb-linux-aarch64.tar.gz koredb.h koredb.hpp libkoredb.so
           tar -czvf koredb_cli-linux-aarch64.tar.gz koredb
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: libkoredb-linux-aarch64
           path: libkoredb-linux-aarch64.tar.gz
           retention-days: 1
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: koredb_cli-linux-aarch64
           path: koredb_cli-linux-aarch64.tar.gz
@@ -107,7 +107,7 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Build precompiled binaries
         run: |
@@ -130,13 +130,13 @@ jobs:
           tar -czvf libkoredb-android-armv8a.tar.gz koredb.h koredb.hpp libkoredb.so
           tar -czvf koredb_cli-android-armv8a.tar.gz koredb
         
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: libkoredb-android-armv8a
           path: libkoredb-android-armv8a.tar.gz
           retention-days: 1
         
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: koredb_cli-android-armv8a
           path: koredb_cli-android-armv8a.tar.gz

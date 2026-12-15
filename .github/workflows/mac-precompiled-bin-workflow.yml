@@ -16,7 +16,7 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       
       - name: Build universal precompiled binaries
         run: |
@@ -24,7 +24,7 @@ jobs:
           make install
         env:
           MACOSX_DEPLOYMENT_TARGET: 11.0
-          CMAKE_OSX_ARCHITECTURES: "x86_64;arm64"
+          EXTRA_CMAKE_FLAGS: '-DCMAKE_OSX_ARCHITECTURES="x86_64;arm64"'
 
       - name: Collect artifacts
         run: |
@@ -45,13 +45,13 @@ jobs:
           tar -czvf libkoredb-osx-universal.tar.gz koredb.h koredb.hpp libkoredb.dylib
           tar -czvf koredb_cli-osx-universal.tar.gz koredb
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: libkoredb-osx-universal
           path: libkoredb-osx-universal.tar.gz
           retention-days: 1
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: koredb_cli-osx-universal
           path: koredb_cli-osx-universal.tar.gz

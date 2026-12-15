@@ -13,14 +13,18 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756 # v1.13.0
+        with:
+          arch: amd64
 
       - name: Build precompiled binaries
         shell: cmd
         run: |
-          call "C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\VC\Auxiliary\Build\vcvars64.bat"
-          make NUM_THREADS=%NUMBER_OF_PROCESSORS%
-          make install
+          cmake -S . -B build/release -G Ninja -DCMAKE_BUILD_TYPE=Release
+          cmake --build build/release --parallel %NUMBER_OF_PROCESSORS%
+          cmake --install build/release --prefix install
 
       - name: Collect artifacts
         shell: cmd
@@ -31,7 +35,7 @@ jobs:
           move install\lib\koredb_shared.lib
           move install\bin\koredb_shell.exe koredb.exe
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: libkoredb-windows-x86_64
           path: |
@@ -41,7 +45,7 @@ jobs:
             koredb_shared.lib
           retention-days: 1
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: koredb_cli-windows-x86_64
           path: koredb.exe
