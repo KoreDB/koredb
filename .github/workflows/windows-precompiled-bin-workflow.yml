@@ -1,9 +1,7 @@
 name: Build Windows Precompiled Binaries
 
 on:
-  push:
-    tags:
-      - "v*"
+  # Standalone CLI and library releases are manual only.
   workflow_dispatch:
   workflow_call:
 

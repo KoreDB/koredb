@@ -5,10 +5,8 @@ name: Release Node.js Packages
 # inside a real Electron main process on every supported platform, and only
 # then publishes to npm.
 #
-# This exists separately from build-and-deploy.yml so that shipping the npm
-# packages does not depend on the Python, WebAssembly or extension pipelines:
-# a failure anywhere in those must not be able to block or break a Node.js
-# release, and vice versa.
+# build-and-deploy.yml also calls this workflow for npm builds. Its other
+# deployment targets run independently of the Node.js release.
 #
 # Publishing is gated: `publish` needs `test-electron`, so nothing reaches the
 # registry unless the addon actually loaded and answered a query on all six
@@ -33,6 +31,11 @@ on:
   push:
     tags:
       - "v*"
+  workflow_call:
+    inputs:
+      isDeploy:
+        type: boolean
+        default: false
   workflow_dispatch:
     inputs:
       isDeploy:
@@ -142,7 +145,7 @@ jobs:
     needs: [package, test-electron]
     # Always on for a tag build, where there are no inputs at all; on a dispatch
     # it follows the checkbox (ticked by default).
-    if: ${{ github.event_name != 'workflow_dispatch' || inputs.githubRelease }}
+    if: ${{ github.event_name == 'push' || inputs.githubRelease }}
     runs-on: ubuntu-latest
     permissions:
       contents: write

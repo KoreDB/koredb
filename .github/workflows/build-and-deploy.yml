@@ -1,11 +1,7 @@
 name: Build and Deploy
 
-# By default a plain manual dispatch builds the Node.js packages for Windows,
-# macOS and Linux. Python releases use publish-python.yml.
-#
-# The remaining deployment targets (WebAssembly, the Rust crate, precompiled
-# shell binaries and extensions) are kept but opted out of by default; tick the
-# matching includeXxx box on a manual dispatch to build them.
+# Node.js and WebAssembly share the npm release controls. Python releases
+# use publish-python.yml. Standalone CLI and library builds are manual only.
 
 on:
   # Manual only, on purpose: this pipeline publishes to npm, and that
@@ -14,7 +10,7 @@ on:
   workflow_dispatch:
     inputs:
       isDeploy:
-        description: "Whether the build should be deployed?"
+        description: "Publish selected npm packages and Rust crate? Leave unchecked for a dry run."
         type: boolean
         required: true
         default: false
@@ -24,17 +20,12 @@ on:
         required: true
         default: false
       includeWasm:
-        description: "Also build WebAssembly? (off by default)"
+        description: "Build WebAssembly?"
         type: boolean
         required: true
-        default: false
+        default: true
       includeRust:
         description: "Also build the Rust crate? (off by default)"
-        type: boolean
-        required: true
-        default: false
-      includeBinaries:
-        description: "Also build precompiled binaries? (off by default)"
         type: boolean
         required: true
         default: false
@@ -44,108 +35,15 @@ on:
         required: true
         default: false
 
-env:
-  PIP_BREAK_SYSTEM_PACKAGES: 1
-
 jobs:
-  # ---------------------------------------------------------------- Node.js --
-
-  build-nodejs-mac:
-    if: ${{ github.event.inputs.skipNodejs != 'true' }}
-    uses: ./.github/workflows/mac-nodejs-workflow.yml
-    secrets: inherit
-
-  build-nodejs-linux:
-    if: ${{ github.event.inputs.skipNodejs != 'true' }}
-    uses: ./.github/workflows/linux-nodejs-workflow.yml
-    secrets: inherit
-
-  build-nodejs-windows:
-    if: ${{ github.event.inputs.skipNodejs != 'true' }}
-    uses: ./.github/workflows/windows-nodejs-workflow.yml
-    secrets: inherit
-
-  package-nodejs:
-    if: ${{ github.event.inputs.skipNodejs != 'true' }}
-    needs: [build-nodejs-mac, build-nodejs-linux, build-nodejs-windows]
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Collect prebuilt binaries
-        uses: actions/download-artifact@v4
-        with:
-          pattern: "*-nodejs-module-*"
-          path: tools/nodejs_api/prebuilt
-          merge-multiple: true
-
-      - name: List prebuilt binaries
-        run: ls -l tools/nodejs_api/prebuilt
-
-      - uses: actions/setup-node@v4
-        with:
-          node-version: "22"
-
-      - name: Build the main package and the per-platform addon packages
-        run: node package
-        working-directory: tools/nodejs_api
-
-      - name: Show packaged tarballs
-        working-directory: tools/nodejs_api
-        run: |
-          ls -l dist
-          cat dist/packages.json
-
-      - name: Upload tarballs
-        uses: actions/upload-artifact@v4
-        with:
-          name: koredb-deploy-nodejs
-          path: tools/nodejs_api/dist
-          if-no-files-found: error
-          retention-days: 1
-
-  test-nodejs-electron:
-    if: ${{ github.event.inputs.skipNodejs != 'true' }}
-    needs: [package-nodejs]
-    uses: ./.github/workflows/nodejs-electron-test.yml
+  nodejs:
+    if: ${{ !inputs.skipNodejs }}
+    permissions:
+      contents: write
+    uses: ./.github/workflows/release-nodejs.yml
     with:
-      artifactName: koredb-deploy-nodejs
+      isDeploy: ${{ inputs.isDeploy }}
     secrets: inherit
-
-  deploy-nodejs:
-    if: ${{ github.event.inputs.skipNodejs != 'true' }}
-    needs: [package-nodejs, test-nodejs-electron]
-    runs-on: ubuntu-latest
-    env:
-      NODE_AUTH_TOKEN: ${{ secrets.NPM_JS_TOKEN }}
-    steps:
-      # publish.js lives in the repository, not in the built artifact.
-      - uses: actions/checkout@v4
-
-      - uses: actions/download-artifact@v4
-        with:
-          name: koredb-deploy-nodejs
-          path: tools/nodejs_api/dist
-
-      - uses: actions/setup-node@v4
-        with:
-          node-version: "22"
-          registry-url: "https://registry.npmjs.org"
-
-      # publish.js pushes the per-platform addon packages first and the main
-      # package last, so `koredb` is never resolvable before the binary it
-      # pins as an optional dependency is.
-      - name: Deploy to npm.js dry run
-        if: ${{ github.event.inputs.isDeploy != 'true' }}
-        run: node publish.js --tag latest --dry-run
-        working-directory: tools/nodejs_api
-
-      - name: Deploy to npm.js
-        if: ${{ github.event.inputs.isDeploy == 'true' }}
-        run: node publish.js --tag latest
-        working-directory: tools/nodejs_api
-
-  # ----------------------------------------------- Opt-in deployment targets --
 
   build-extension:
     if: ${{ github.event.inputs.includeExtensions == 'true' }}
@@ -211,24 +109,3 @@ jobs:
         run: cargo publish --dry-run --allow-dirty
         if: ${{ github.event.inputs.isDeploy != 'true' }}
         working-directory: tools/rust_api
-
-  build-precompiled-bin-mac:
-    if: ${{ github.event.inputs.includeBinaries == 'true' }}
-    uses: ./.github/workflows/mac-precompiled-bin-workflow.yml
-    permissions:
-      contents: write
-    secrets: inherit
-
-  build-precompiled-bin-linux:
-    if: ${{ github.event.inputs.includeBinaries == 'true' }}
-    uses: ./.github/workflows/linux-precompiled-bin-workflow.yml
-    permissions:
-      contents: write
-    secrets: inherit
-
-  build-precompiled-bin-windows:
-    if: ${{ github.event.inputs.includeBinaries == 'true' }}
-    uses: ./.github/workflows/windows-precompiled-bin-workflow.yml
-    permissions:
-      contents: write
-    secrets: inherit
