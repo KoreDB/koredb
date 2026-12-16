@@ -6,45 +6,46 @@ name: Build and Deploy
 on:
   workflow_dispatch:
     inputs:
-      githubRelease:
-        description: "Attach selected Node.js, Python and WebAssembly packages to a GitHub Release?"
+      includeWasm:
+        description: "Include WebAssembly (WASM)"
         type: boolean
-        required: true
+        default: true
+      includeNodejs:
+        description: "Include Node.js"
+        type: boolean
+        default: true
+      includePython:
+        description: "Include Python (wheels and source distribution)"
+        type: boolean
         default: true
       isDeploy:
-        description: "Publish selected packages to npm, PyPI and (if selected) crates.io? Clear to skip registry uploads."
+        description: "Publish selected packages to npm, PyPI or crates.io"
         type: boolean
-        required: true
         default: true
-      skipNodejs:
-        description: "Skip building Node.js?"
+      githubRelease:
+        description: "Attach selected WASM, Node.js and Python packages to a GitHub Release"
         type: boolean
-        required: true
-        default: false
-      includePython:
-        description: "Build Python wheels and source distribution?"
-        type: boolean
-        required: true
-        default: true
-      includeWasm:
-        description: "Build WebAssembly?"
-        type: boolean
-        required: true
         default: true
       includeRust:
         description: "Also build the Rust crate? (off by default)"
         type: boolean
-        required: true
         default: false
       includeExtensions:
         description: "Also build extensions? (off by default)"
         type: boolean
-        required: true
         default: false
 
 jobs:
+  no-targets:
+    if: ${{ !(inputs.includeWasm || inputs.includeNodejs || inputs.includePython || inputs.includeRust || inputs.includeExtensions) }}
+    runs-on: ubuntu-24.04
+    steps:
+      - run: |
+          echo "::error::Select at least one package or extension to build."
+          exit 1
+
   nodejs:
-    if: ${{ !inputs.skipNodejs }}
+    if: ${{ inputs.includeNodejs }}
     permissions:
       contents: write
     uses: ./.github/workflows/release-nodejs.yml
@@ -79,7 +80,7 @@ jobs:
           gh run watch "$run_id" --compact --interval 30 --exit-status
 
   build-extension:
-    if: ${{ github.event.inputs.includeExtensions == 'true' }}
+    if: ${{ inputs.includeExtensions }}
     uses: ./.github/workflows/build-and-deploy-extension.yml
     secrets: inherit
 
@@ -95,7 +96,7 @@ jobs:
       NPM_JS_TOKEN: ${{ secrets.NPM_JS_TOKEN }}
 
   deploy-rust:
-    if: ${{ github.event.inputs.includeRust == 'true' }}
+    if: ${{ inputs.includeRust }}
     runs-on: ubuntu-24.04
     env:
       CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
@@ -108,10 +109,10 @@ jobs:
 
       - name: Deploy crate to Crates.io
         run: cargo publish --allow-dirty
-        if: ${{ github.event.inputs.isDeploy == 'true' }}
+        if: ${{ inputs.isDeploy }}
         working-directory: tools/rust_api
 
       - name: Test publishing crate
         run: cargo publish --dry-run --allow-dirty
-        if: ${{ github.event.inputs.isDeploy != 'true' }}
+        if: ${{ !inputs.isDeploy }}
         working-directory: tools/rust_api

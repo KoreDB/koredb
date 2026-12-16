@@ -112,9 +112,9 @@ the same tarball to npm as `@koredb/koredb-wasm` using `NPM_JS_TOKEN`.
 Stable releases use `latest` and development releases use `next`. Reruns
 skip the npm upload if that version is already published.
 
-**Build and Deploy** attaches Node.js, Python and WebAssembly packages to
-the GitHub Release by default. For WebAssembly alone, check `skipNodejs`
-and clear `includePython`. Clear `githubRelease` to skip uploading assets.
+**Build and Deploy** selects WebAssembly, Node.js and Python by default.
+For WebAssembly alone, leave `includeWasm` checked and clear `includeNodejs`
+and `includePython`. Clear `githubRelease` to skip uploading release assets.
 Manual runs of **Build and Deploy** and **Build WebAssembly module** publish
 to npm by default. Clear `isDeploy` for an npm dry run. Set the Actions
 variable `AUTO_PUBLISH_WASM` to `false` for manual-only npm uploads.

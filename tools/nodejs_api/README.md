@@ -388,8 +388,11 @@ and development releases use `next`. Reruns skip already published versions
 and resume with any missing platform packages before publishing the main package.
 
 Run **Release Node.js Packages** for Node.js alone or **Build and Deploy** for
-Node.js, Python and WebAssembly. Both publish by default. Clear `isDeploy` for
-a registry dry run and clear `githubRelease` to skip release assets. Set the
+any combination of WebAssembly, Node.js and Python. All three are selected by
+default. Clear `includeNodejs` to skip Node.js.
+
+Both workflows publish by default. Clear `isDeploy` for a registry dry run
+and clear `githubRelease` to skip release assets. Set the
 Actions variable `AUTO_PUBLISH_NODEJS` to `false` for manual-only npm uploads.
 
 Select the same tag for a manual publish to reuse its compiler cache. The build

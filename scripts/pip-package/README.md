@@ -30,9 +30,10 @@ A manual dispatch defaults to PyPI and applies the same version check when
 a tag is selected. Selecting TestPyPI skips GitHub Release uploads. Reruns
 skip existing files. Bump the version to publish changed distributions.
 
-**Build and Deploy** starts **Publish Python package** for the same commit
-and waits for its result. Both publish by default. Clear `isDeploy` to skip
-registry uploads and clear `githubRelease` to skip release assets. Set the
+**Build and Deploy** selects WebAssembly, Node.js and Python by default.
+When `includePython` is checked, it starts **Publish Python package** for the
+same commit and waits for its result. Both publish by default. Clear
+`isDeploy` to skip registry uploads and `githubRelease` to skip release assets. Set the
 Actions variable `AUTO_PUBLISH_PYTHON` to `false` for manual-only PyPI uploads.
 
 Each operating system and CPU architecture gets one `cp312-abi3` wheel. The
