@@ -567,12 +567,11 @@ TEST_F(BufferManagerTest, PartitionedFactorizedTableMerge) {
     columnTypes.push_back(LogicalType::INT64());
     columnTypes.push_back(LogicalType::STRING());
 
-    const auto pathA =
-        (std::filesystem::temp_directory_path() / "koredb_partitioned_ft_mergeA.spill").string();
-    const auto pathB =
-        (std::filesystem::temp_directory_path() / "koredb_partitioned_ft_mergeB.spill").string();
-    PartitionedFactorizedTable tableA(mm, LogicalType::copy(columnTypes), 1, fs, pathA);
-    PartitionedFactorizedTable tableB(mm, LogicalType::copy(columnTypes), 1, fs, pathB);
+    // Independent processes can generate the same operator ID and counter.
+    const auto path =
+        (std::filesystem::temp_directory_path() / "koredb_partitioned_ft_merge.spill").string();
+    PartitionedFactorizedTable tableA(mm, LogicalType::copy(columnTypes), 1, fs, path);
+    PartitionedFactorizedTable tableB(mm, LogicalType::copy(columnTypes), 1, fs, path);
 
     auto fill = [&](PartitionedFactorizedTable& t, uint64_t begin, uint64_t end) {
         const auto n = end - begin;
@@ -599,7 +598,8 @@ TEST_F(BufferManagerTest, PartitionedFactorizedTableMerge) {
     fill(tableA, 0, 100);   // even -> p0, odd -> p1
     fill(tableB, 100, 200); // even -> p0, odd -> p1
 
-    // Spill B to exercise reload-on-merge of the source.
+    // Both tables must retain their own rows when reloaded during the merge.
+    ASSERT_EQ(tableA.spillAllPartitions(), 2u);
     ASSERT_EQ(tableB.spillAllPartitions(), 2u);
 
     tableA.merge(tableB);

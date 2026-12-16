@@ -16,6 +16,7 @@
 #include "common/types/value/value.h"
 #include "common/vector/value_vector.h"
 #include "processor/operator/order_by/order_by_key_encoder.h"
+#include "processor/result/spill_file.h"
 #include "storage/buffer_manager/memory_manager.h"
 
 using namespace koredb::common;
@@ -103,14 +104,14 @@ int ExternalMergeSort::compareRecords(const uint8_t* keyA,
 }
 
 ExternalMergeSort::~ExternalMergeSort() {
-    // Release the readers/writer (they hold a FileInfo&) before removing the scratch file. The spill
-    // file is a plain local temp file, removed directly rather than through
-    // VirtualFileSystem::removeFileIfExists (which restricts removal to the database's own file set).
-    // Cleanup is best-effort and must never throw from a destructor.
+    // Release the readers/writer (they hold a FileInfo&) before removing the scratch file. The
+    // spill file is a plain local temp file, removed directly rather than through
+    // VirtualFileSystem::removeFileIfExists (which restricts removal to the database's own file
+    // set). Cleanup is best-effort and must never throw from a destructor.
     writer.reset();
     cursors.clear();
-    fileInfo.reset();
-    if (!spillFilePath.empty()) {
+    if (fileInfo) {
+        fileInfo.reset();
         std::error_code errCode;
         std::filesystem::remove(spillFilePath, errCode);
     }
@@ -118,9 +119,10 @@ ExternalMergeSort::~ExternalMergeSort() {
 
 FileInfo* ExternalMergeSort::getOrCreateFile() {
     if (fileInfo == nullptr) {
-        fileInfo = vfs->openFile(spillFilePath,
-            FileOpenFlags(FileFlags::READ_ONLY | FileFlags::WRITE |
-                          FileFlags::CREATE_AND_TRUNCATE_IF_EXISTS));
+        spillFilePath = makeSpillFilePath(spillFilePath);
+        fileInfo =
+            vfs->openFile(spillFilePath, FileOpenFlags(FileFlags::READ_ONLY | FileFlags::WRITE |
+                                                       FileFlags::CREATE_AND_TRUNCATE_IF_EXISTS));
         writer = std::make_shared<BufferedFileWriter>(*fileInfo);
     }
     return fileInfo.get();

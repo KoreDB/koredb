@@ -13,6 +13,7 @@
 #include "common/serializer/serializer.h"
 #include "common/vector/value_vector.h"
 #include "processor/result/factorized_table_util.h"
+#include "processor/result/spill_file.h"
 #include "storage/buffer_manager/memory_manager.h"
 
 using namespace koredb::common;
@@ -61,8 +62,8 @@ PartitionedFactorizedTable::~PartitionedFactorizedTable() {
     // temp file (spilling only supports a LocalFileSystem), so it is removed directly rather than
     // through VirtualFileSystem::removeFileIfExists, which restricts removal to the database's own
     // file set. Cleanup is best-effort and must never throw from a destructor.
-    fileInfo.reset();
-    if (!tmpFilePath.empty()) {
+    if (fileInfo) {
+        fileInfo.reset();
         std::error_code errCode;
         std::filesystem::remove(tmpFilePath, errCode);
     }
@@ -74,6 +75,7 @@ FactorizedTableSchema PartitionedFactorizedTable::createSchema() const {
 
 FileInfo* PartitionedFactorizedTable::getOrCreateFile() {
     if (fileInfo == nullptr) {
+        tmpFilePath = makeSpillFilePath(tmpFilePath);
         fileInfo =
             vfs->openFile(tmpFilePath, FileOpenFlags(FileFlags::READ_ONLY | FileFlags::WRITE |
                                                      FileFlags::CREATE_AND_TRUNCATE_IF_EXISTS));
