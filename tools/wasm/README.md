@@ -115,8 +115,9 @@ skip the npm upload if that version is already published.
 **Build and Deploy** attaches Node.js, Python and WebAssembly packages to
 the GitHub Release by default. For WebAssembly alone, check `skipNodejs`
 and clear `includePython`. Clear `githubRelease` to skip uploading assets.
-Manual runs of **Build and Deploy** and **Build WebAssembly module** only
-perform an npm dry run unless you enable `isDeploy`.
+Manual runs of **Build and Deploy** and **Build WebAssembly module** publish
+to npm by default. Clear `isDeploy` for an npm dry run. Set the Actions
+variable `AUTO_PUBLISH_WASM` to `false` for manual-only npm uploads.
 
 ### Run API tests
 

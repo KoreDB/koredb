@@ -12,10 +12,10 @@ on:
         required: true
         default: true
       isDeploy:
-        description: "Publish selected npm packages and Rust crate? Leave unchecked for a registry dry run."
+        description: "Publish selected packages to npm, PyPI and (if selected) crates.io? Clear to skip registry uploads."
         type: boolean
         required: true
-        default: false
+        default: true
       skipNodejs:
         description: "Skip building Node.js?"
         type: boolean
@@ -55,17 +55,28 @@ jobs:
 
   python:
     if: ${{ inputs.includePython }}
-    uses: ./.github/workflows/build-python.yml
-
-  release-python:
-    needs: python
-    if: ${{ inputs.githubRelease }}
+    runs-on: ubuntu-24.04
     permissions:
-      contents: write
-    uses: ./.github/workflows/release-artifact.yml
-    with:
-      artifact: python-distributions
-      files: dist/*.whl dist/*.tar.gz
+      actions: write
+      checks: read
+    steps:
+      # PyPI trusts the top-level publish-python.yml workflow. Dispatch it
+      # once for both the GitHub assets and PyPI, then propagate its result.
+      - name: Run the Python release workflow
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          DEPLOY: ${{ inputs.isDeploy }}
+          UPLOAD_ASSETS: ${{ inputs.githubRelease }}
+        run: |
+          run_id=$(gh api -X POST "repos/$GH_REPO/actions/workflows/publish-python.yml/dispatches" \
+            -H "X-GitHub-Api-Version: 2026-03-10" \
+            -f ref="$GITHUB_REF_NAME" -f "inputs[expectedSha]=$GITHUB_SHA" \
+            -f "inputs[isDeploy]=$DEPLOY" -f "inputs[githubRelease]=$UPLOAD_ASSETS" \
+            -f "inputs[target]=pypi" --jq .workflow_run_id)
+          [[ "$run_id" =~ ^[0-9]+$ ]] || { echo "::error::Missing Python workflow run ID"; exit 1; }
+          echo "Python run: $GITHUB_SERVER_URL/$GH_REPO/actions/runs/$run_id" >> "$GITHUB_STEP_SUMMARY"
+          gh run watch "$run_id" --compact --interval 30 --exit-status
 
   build-extension:
     if: ${{ github.event.inputs.includeExtensions == 'true' }}

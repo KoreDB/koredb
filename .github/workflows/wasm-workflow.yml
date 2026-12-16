@@ -8,13 +8,13 @@ on:
   workflow_dispatch:
     inputs:
       isDeploy:
-        description: "Publish @koredb/koredb-wasm to npm? Leave unchecked for a dry run."
+        description: "Publish @koredb/koredb-wasm to npm? Clear for an npm dry run."
         type: boolean
-        default: false
+        default: true
       githubRelease:
         description: "Attach the WebAssembly tarball to a GitHub Release?"
         type: boolean
-        default: false
+        default: true
   workflow_call:
     secrets:
       NPM_JS_TOKEN:
@@ -22,10 +22,10 @@ on:
     inputs:
       isDeploy:
         type: boolean
-        default: false
+        default: true
       githubRelease:
         type: boolean
-        default: false
+        default: true
 
 permissions:
   contents: read
@@ -118,7 +118,7 @@ jobs:
 
   publish-npm:
     needs: test-browser
-    if: ${{ github.event_name == 'push' || inputs.isDeploy }}
+    if: ${{ (github.event_name == 'push' && vars.AUTO_PUBLISH_WASM != 'false') || inputs.isDeploy }}
     runs-on: ubuntu-24.04
     concurrency: publish-wasm-npm-${{ github.ref }}
     steps:

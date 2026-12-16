@@ -16,15 +16,8 @@ name: Release Node.js Packages
 # That step is independent of the npm publish - either can run without the
 # other.
 #
-# A pushed `v*` tag is the signal that a version is ready, and runs everything
-# above automatically: the six addons, the Electron matrix on all of them, and
-# the assets attached to that tag's release.
-#
-# npm is deliberately not part of that. A publish cannot be taken back (npm
-# refuses unpublish after 24 hours), so it stays behind an explicit dispatch
-# with "Publish to npm?" ticked; a tag build stops at a `--dry-run` publish.
-# Dispatching with the box unticked is also how to get full-matrix Electron
-# coverage on demand. The per-commit Electron guard is nodejs-electron-ci.yml.
+# Version tags publish to npm by default. Manual runs can independently
+# disable registry publishing and GitHub Release assets.
 
 on:
   push:
@@ -34,17 +27,17 @@ on:
     inputs:
       githubRelease:
         type: boolean
-        default: false
+        default: true
       isDeploy:
         type: boolean
-        default: false
+        default: true
   workflow_dispatch:
     inputs:
       isDeploy:
-        description: "Publish to npm? Leave unchecked to build, test and dry-run only."
+        description: "Publish to npm? Clear for an npm dry run."
         type: boolean
         required: true
-        default: false
+        default: true
       githubRelease:
         description: "Attach the six addons and the npm tarballs to a GitHub Release."
         type: boolean
@@ -92,6 +85,8 @@ jobs:
 
   package:
     needs: [build-mac, build-linux, build-windows]
+    outputs:
+      npm-tag: ${{ steps.version.outputs.tag }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
@@ -113,6 +108,21 @@ jobs:
       - name: Build the main package and the per-platform addon packages
         run: node package
         working-directory: tools/nodejs_api
+
+      - name: Check release version and choose npm tag
+        id: version
+        working-directory: tools/nodejs_api
+        run: |
+          version=$(node -p "require('./dist/packages.json').version")
+          if [[ "$GITHUB_REF_TYPE" == tag && "$GITHUB_REF_NAME" != "v$version" && "$GITHUB_REF_NAME" != "$version" ]]; then
+            echo "::error::Tag $GITHUB_REF_NAME does not match Node.js version $version"
+            exit 1
+          fi
+          if [[ "$version" == *-* ]]; then
+            echo "tag=next" >> "$GITHUB_OUTPUT"
+          else
+            echo "tag=latest" >> "$GITHUB_OUTPUT"
+          fi
 
       - name: Show packaged tarballs
         working-directory: tools/nodejs_api
@@ -187,8 +197,10 @@ jobs:
   publish:
     needs: [package, test-electron]
     runs-on: ubuntu-latest
+    concurrency: publish-nodejs-npm-${{ github.ref }}
     env:
-      NODE_AUTH_TOKEN: ${{ secrets.NPM_JS_TOKEN }}
+      DIST_TAG: ${{ needs.package.outputs.npm-tag }}
+      PUBLISH_NPM: ${{ (github.event_name == 'push' && vars.AUTO_PUBLISH_NODEJS != 'false') || inputs.isDeploy }}
     steps:
       # publish.js lives in the repository, not in the built artifact.
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
@@ -207,11 +219,15 @@ jobs:
       # last, so @koredb/koredb is never resolvable before the binary it pins
       # as an optional dependency is.
       - name: Publish dry run
-        if: ${{ !inputs.isDeploy }}
-        run: node publish.js --tag latest --dry-run
+        if: ${{ env.PUBLISH_NPM != 'true' }}
+        run: node publish.js --tag "$DIST_TAG" --dry-run
         working-directory: tools/nodejs_api
 
       - name: Publish to npm
-        if: ${{ inputs.isDeploy }}
-        run: node publish.js --tag latest
+        if: ${{ env.PUBLISH_NPM == 'true' }}
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_JS_TOKEN }}
+        run: |
+          : "${NODE_AUTH_TOKEN:?NPM_JS_TOKEN is required to publish Node.js}"
+          node publish.js --tag "$DIST_TAG" --skip-existing
         working-directory: tools/nodejs_api

@@ -6,6 +6,18 @@ on:
       - '**'
   workflow_dispatch:
     inputs:
+      isDeploy:
+        description: "Publish to the selected Python index? Clear to skip registry uploads."
+        type: boolean
+        default: true
+      githubRelease:
+        description: "Attach Python distributions to a GitHub Release? Ignored for TestPyPI."
+        type: boolean
+        default: true
+      expectedSha:
+        description: "Optional commit check for coordinated releases."
+        type: string
+        default: ""
       target:
         description: Python package index
         type: choice
@@ -22,10 +34,12 @@ jobs:
   build:
     if: ${{ !github.event.deleted }}
     uses: ./.github/workflows/build-python.yml
+    with:
+      expectedSha: ${{ inputs.expectedSha }}
 
   release-python:
     needs: build
-    if: ${{ github.event_name == 'push' }}
+    if: ${{ github.event_name == 'push' || (inputs.githubRelease && inputs.target != 'testpypi') }}
     permissions:
       contents: write
     uses: ./.github/workflows/release-artifact.yml
@@ -35,6 +49,8 @@ jobs:
 
   publish:
     needs: build
+    if: ${{ (github.event_name == 'push' && vars.AUTO_PUBLISH_PYTHON != 'false') || inputs.isDeploy }}
+    concurrency: publish-python-${{ github.ref }}-${{ inputs.target || 'pypi' }}
     runs-on: ubuntu-latest
     environment:
       name: ${{ inputs.target == 'testpypi' && 'testpypi' || 'pypi' }}
@@ -50,7 +66,10 @@ jobs:
         if: ${{ inputs.target == 'testpypi' }}
         uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
         with:
+          skip-existing: true
           repository-url: https://test.pypi.org/legacy/
       - name: Publish to PyPI
         if: ${{ inputs.target != 'testpypi' }}
         uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
+        with:
+          skip-existing: true

@@ -12,7 +12,7 @@ name: Node.js Electron CI
 # is a change to the addon, the packaging layout, or the JS entry points - all
 # of which are platform independent and caught here. Genuinely per-platform
 # regressions are the release matrix's job; to run that matrix on demand without
-# publishing, dispatch release-nodejs.yml with "Publish to npm?" unchecked.
+# publishing, dispatch release-nodejs.yml with isDeploy and githubRelease unchecked.
 
 on:
   pull_request:

@@ -26,14 +26,14 @@ The **Publish Python package** workflow builds and tests six wheels from a
 single source distribution. Pushing a version tag publishes the validated
 archive and wheels to both the GitHub Release and PyPI. The tag must match
 the version in the root `CMakeLists.txt`, with an optional `v` prefix.
-A manual dispatch publishes the selected revision to PyPI or TestPyPI and
-applies the same version check when a tag is selected. PyPI does not allow
-files to be replaced, so update the version before publishing a new release.
+A manual dispatch defaults to PyPI and applies the same version check when
+a tag is selected. Selecting TestPyPI skips GitHub Release uploads. Reruns
+skip existing files. Bump the version to publish changed distributions.
 
-To upload the Python distributions to a GitHub Release without publishing to
-PyPI, run **Build and Deploy** with `includePython` and `githubRelease` enabled
-(both are on by default). For Python alone, check `skipNodejs` and clear
-`includeWasm`.
+**Build and Deploy** starts **Publish Python package** for the same commit
+and waits for its result. Both publish by default. Clear `isDeploy` to skip
+registry uploads and clear `githubRelease` to skip release assets. Set the
+Actions variable `AUTO_PUBLISH_PYTHON` to `false` for manual-only PyPI uploads.
 
 Each operating system and CPU architecture gets one `cp312-abi3` wheel. The
 same wheel is installed and tested with each supported standard CPython minor

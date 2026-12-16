@@ -2,6 +2,10 @@ name: Build Python distributions
 
 on:
   workflow_call:
+    inputs:
+      expectedSha:
+        type: string
+        default: ""
 
 permissions:
   contents: read
@@ -10,6 +14,11 @@ jobs:
   validate-version:
     runs-on: ubuntu-latest
     steps:
+      - name: Verify the selected ref still points to the requested commit
+        if: ${{ inputs.expectedSha != '' && inputs.expectedSha != github.sha }}
+        run: |
+          echo "::error::The release ref changed before the Python run started."
+          exit 1
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Check tag matches package version
         if: ${{ github.ref_type == 'tag' }}
@@ -22,7 +31,8 @@ jobs:
 
           version = runpy.run_path('scripts/pip-package/package_tar.py')['_get_koredb_version']()
           tag = os.environ['RELEASE_TAG']
-          if tag not in (version, f'v{version}'):
+          # npm and PyPI spell the same development version differently.
+          if tag.removeprefix('v') not in (version, version.replace('.dev', '-dev.')):
               raise SystemExit(f'Tag {tag!r} does not match package version {version!r}')
           PY
 

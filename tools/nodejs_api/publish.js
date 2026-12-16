@@ -11,6 +11,7 @@
  *   node publish.js --tag latest
  *   node publish.js --tag next
  *   node publish.js --tag latest --dry-run
+ *   node publish.js --tag latest --skip-existing
  */
 
 const childProcess = require("child_process");
@@ -22,11 +23,13 @@ const MANIFEST_PATH = path.join(DIST_DIR, "packages.json");
 const NPM = process.platform === "win32" ? "npm.cmd" : "npm";
 
 const parseArgs = (argv) => {
-  const options = { tag: null, dryRun: false };
+  const options = { tag: null, dryRun: false, skipExisting: false };
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
     if (arg === "--dry-run") {
       options.dryRun = true;
+    } else if (arg === "--skip-existing") {
+      options.skipExisting = true;
     } else if (arg === "--tag") {
       options.tag = argv[++i];
     } else if (arg.startsWith("--tag=")) {
@@ -61,7 +64,18 @@ const publish = (tarballPath, { tag, dryRun }) => {
   });
 };
 
-const main = () => {
+const isPublished = async (name, version) => {
+  const response = await fetch(
+    `https://registry.npmjs.org/${name.replace("/", "%2F")}`
+  );
+  if (response.status === 404) return false;
+  if (!response.ok) {
+    throw new Error(`npm returned HTTP ${response.status} for ${name}`);
+  }
+  return Object.hasOwn((await response.json()).versions, version);
+};
+
+const main = async () => {
   const options = parseArgs(process.argv.slice(2));
 
   if (!fs.existsSync(MANIFEST_PATH)) {
@@ -97,15 +111,17 @@ const main = () => {
       throw new Error(`Missing tarball for ${entry.packageName}: ${tarballPath}`);
     }
     console.log(`\n==> ${entry.packageName}@${manifest.version}`);
+    if (options.skipExisting && await isPublished(entry.packageName, manifest.version)) {
+      console.log("Already published. Skipping npm upload.");
+      continue;
+    }
     publish(tarballPath, options);
   }
 
   console.log("\nDone.");
 };
 
-try {
-  main();
-} catch (error) {
+main().catch((error) => {
   console.error(error.message || error);
   process.exit(1);
-}
+});

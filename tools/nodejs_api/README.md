@@ -382,14 +382,15 @@ node publish.js --tag latest --dry-run
 **before** the main package, so `@koredb/koredb` is never resolvable on the registry
 before the addon it pins as an optional dependency is.
 
-Tag builds publish WebAssembly to npm and dry-run the Node.js packages.
-To publish Node.js alone, dispatch
-**Release Node.js Packages** and check **Publish to npm?**. To publish Node.js
-and WebAssembly to npm together, dispatch **Build and Deploy** and check
-`isDeploy`. By default this workflow also attaches Node.js, Python and
-WebAssembly packages to the GitHub Release. Clear `githubRelease` to skip
-the uploads and `includePython` to skip the Python build. Both workflows
-run the six-platform Electron matrix before publishing Node.js.
+Pushing a matching `v<package version>` tag automatically publishes the Node.js
+packages to npm after all six Electron tests pass. Stable releases use `latest`
+and development releases use `next`. Reruns skip already published versions
+and resume with any missing platform packages before publishing the main package.
+
+Run **Release Node.js Packages** for Node.js alone or **Build and Deploy** for
+Node.js, Python and WebAssembly. Both publish by default. Clear `isDeploy` for
+a registry dry run and clear `githubRelease` to skip release assets. Set the
+Actions variable `AUTO_PUBLISH_NODEJS` to `false` for manual-only npm uploads.
 
 Select the same tag for a manual publish to reuse its compiler cache. The build
 log reports cache hits and misses for each platform. Standalone CLI and library
