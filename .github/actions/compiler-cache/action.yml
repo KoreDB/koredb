@@ -7,6 +7,9 @@ inputs:
   target:
     description: CMake target for this package
     required: true
+  cache-target:
+    description: Separate cache for a variant of the same CMake target
+    default: ""
 runs:
   using: composite
   steps:
@@ -26,9 +29,9 @@ runs:
     - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
       with:
         path: .local/ccache
-        key: cc-v1-${{ inputs.toolchain }}-${{ runner.arch }}-${{ inputs.target }}-${{ github.sha }}
+        key: cc-v1-${{ inputs.toolchain }}-${{ runner.arch }}-${{ inputs.cache-target || inputs.target }}-${{ github.sha }}
         restore-keys: |
-          cc-v1-${{ inputs.toolchain }}-${{ runner.arch }}-${{ inputs.target }}-
+          cc-v1-${{ inputs.toolchain }}-${{ runner.arch }}-${{ inputs.cache-target || inputs.target }}-
           cc-v1-${{ inputs.toolchain }}-${{ runner.arch }}-
 
     - name: Configure compiler cache

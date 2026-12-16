@@ -11,9 +11,20 @@ function build(singleThreaded, nodeFS = false) {
   });
 }
 
+// CI builds the two object sets on separate runners and packages them together.
+const variant = process.argv[2] ?? "all";
+if (!["all", "single", "threaded"].includes(variant)) {
+  throw new Error(`Unknown WASM build variant: ${variant}`);
+}
 execFileSync(process.execPath, ["clean.js"], { stdio: "inherit" });
-build(true);
-build(false);
-// WASM_NODEFS only changes the link flags. Reuse the pthread object files.
-build(false, true);
-await import("./package.mjs");
+if (variant !== "threaded") {
+  build(true);
+}
+if (variant !== "single") {
+  build(false);
+  // WASM_NODEFS only changes the link flags. Reuse the pthread object files.
+  build(false, true);
+}
+if (variant === "all") {
+  await import("./package.mjs");
+}
