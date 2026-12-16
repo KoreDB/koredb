@@ -1,4 +1,4 @@
-# Reusable workflow. Called by publish-python.yml to build the Windows Python wheels.
+# Reusable workflow. Called by build-python.yml to build the Windows Python wheels.
 name: Build Windows Wheels
 
 on:

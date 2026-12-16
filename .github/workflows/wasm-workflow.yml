@@ -1,12 +1,25 @@
 name: Build WebAssembly module
 
 on:
-  # Tags build and test the npm tarball. Publishing still requires a dispatch.
+  # Tags attach the tested tarball to GitHub Releases. npm requires a dispatch.
   push:
     tags:
       - "v*"
   workflow_dispatch:
+    inputs:
+      githubRelease:
+        description: "Attach the WebAssembly tarball to a GitHub Release?"
+        type: boolean
+        default: false
   workflow_call:
+    inputs:
+      githubRelease:
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
 jobs:
   build-wasm:
     if: ${{ !github.event.deleted }}
@@ -82,3 +95,13 @@ jobs:
           npm ci
           tar -xzf koredb-wasm.tar.gz
           npm run test:browser
+
+  github-release:
+    needs: test-browser
+    if: ${{ github.event_name == 'push' || inputs.githubRelease }}
+    permissions:
+      contents: write
+    uses: ./.github/workflows/release-artifact.yml
+    with:
+      artifact: koredb-deploy-wasm
+      files: dist/koredb-wasm.tar.gz

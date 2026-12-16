@@ -1,4 +1,4 @@
-# Reusable workflow. Called by publish-python.yml to build the Linux Python wheels.
+# Reusable workflow. Called by build-python.yml to build the Linux Python wheels.
 name: Build Linux Wheels
 
 on:

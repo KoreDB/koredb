@@ -1,16 +1,18 @@
 name: Build and Deploy
 
-# Node.js and WebAssembly share the npm release controls. Python releases
-# use publish-python.yml. Standalone CLI and library builds are manual only.
+# GitHub Release assets are independent of registry publishing. PyPI uploads
+# stay in publish-python.yml, the workflow configured for Trusted Publishing.
 
 on:
-  # Manual only, on purpose: this pipeline publishes to npm, and that
-  # is not something to run unattended. Dispatch it by hand and tick isDeploy
-  # for the release you want.
   workflow_dispatch:
     inputs:
+      githubRelease:
+        description: "Attach selected Node.js, Python and WebAssembly packages to a GitHub Release?"
+        type: boolean
+        required: true
+        default: true
       isDeploy:
-        description: "Publish selected npm packages and Rust crate? Leave unchecked for a dry run."
+        description: "Publish selected npm packages and Rust crate? Leave unchecked for a registry dry run."
         type: boolean
         required: true
         default: false
@@ -19,6 +21,11 @@ on:
         type: boolean
         required: true
         default: false
+      includePython:
+        description: "Build Python wheels and source distribution?"
+        type: boolean
+        required: true
+        default: true
       includeWasm:
         description: "Build WebAssembly?"
         type: boolean
@@ -42,8 +49,23 @@ jobs:
       contents: write
     uses: ./.github/workflows/release-nodejs.yml
     with:
+      githubRelease: ${{ inputs.githubRelease }}
       isDeploy: ${{ inputs.isDeploy }}
     secrets: inherit
+
+  python:
+    if: ${{ inputs.includePython }}
+    uses: ./.github/workflows/build-python.yml
+
+  release-python:
+    needs: python
+    if: ${{ inputs.githubRelease }}
+    permissions:
+      contents: write
+    uses: ./.github/workflows/release-artifact.yml
+    with:
+      artifact: python-distributions
+      files: dist/*.whl dist/*.tar.gz
 
   build-extension:
     if: ${{ github.event.inputs.includeExtensions == 'true' }}
@@ -51,12 +73,15 @@ jobs:
     secrets: inherit
 
   build-wasm:
-    if: ${{ github.event.inputs.includeWasm == 'true' }}
+    if: ${{ inputs.includeWasm }}
+    permissions:
+      contents: write
     uses: ./.github/workflows/wasm-workflow.yml
-    secrets: inherit
+    with:
+      githubRelease: ${{ inputs.githubRelease }}
 
   deploy-wasm:
-    if: ${{ github.event.inputs.includeWasm == 'true' }}
+    if: ${{ inputs.includeWasm }}
     needs: [build-wasm]
     runs-on: ubuntu-latest
     env:

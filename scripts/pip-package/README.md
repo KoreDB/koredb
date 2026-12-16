@@ -22,13 +22,18 @@ for platform setup. For other source versions, install the tarball name reported
 
 ## Publishing
 
-The `Publish Python package` GitHub Actions workflow creates one source
-distribution, builds and tests all six wheels from that archive, then publishes
-the archive and wheels to PyPI when a tag is pushed. The tag must match the
-version in the root `CMakeLists.txt`, with an optional `v` prefix. A manual dispatch can
-publish the selected revision to PyPI or TestPyPI; a selected tag is checked
-against the package version as well. PyPI does not allow files to be replaced
-for an existing release, so update the version before publishing a new release.
+The **Publish Python package** workflow builds and tests six wheels from a
+single source distribution. Pushing a version tag publishes the validated
+archive and wheels to both the GitHub Release and PyPI. The tag must match
+the version in the root `CMakeLists.txt`, with an optional `v` prefix.
+A manual dispatch publishes the selected revision to PyPI or TestPyPI and
+applies the same version check when a tag is selected. PyPI does not allow
+files to be replaced, so update the version before publishing a new release.
+
+To upload the Python distributions to a GitHub Release without publishing to
+PyPI, run **Build and Deploy** with `includePython` and `githubRelease` enabled
+(both are on by default). For Python alone, check `skipNodejs` and clear
+`includeWasm`.
 
 Each operating system and CPU architecture gets one `cp312-abi3` wheel. The
 same wheel is installed and tested with each supported standard CPython minor

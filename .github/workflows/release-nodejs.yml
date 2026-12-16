@@ -5,8 +5,7 @@ name: Release Node.js Packages
 # inside a real Electron main process on every supported platform, and only
 # then publishes to npm.
 #
-# build-and-deploy.yml also calls this workflow for npm builds. Its other
-# deployment targets run independently of the Node.js release.
+# build-and-deploy.yml also calls this workflow for manual releases.
 #
 # Publishing is gated: `publish` needs `test-electron`, so nothing reaches the
 # registry unless the addon actually loaded and answered a query on all six
@@ -33,6 +32,9 @@ on:
       - "v*"
   workflow_call:
     inputs:
+      githubRelease:
+        type: boolean
+        default: false
       isDeploy:
         type: boolean
         default: false
@@ -56,6 +58,7 @@ on:
 
 jobs:
   build-mac:
+    if: ${{ !github.event.deleted }}
   # contents: write is what the called workflow's publish-release job declares.
   # A called workflow can never hold more than its caller, and the repository
   # default is read-only, so without this the whole run is rejected before it
@@ -66,6 +69,7 @@ jobs:
     secrets: inherit
 
   build-linux:
+    if: ${{ !github.event.deleted }}
   # contents: write is what the called workflow's publish-release job declares.
   # A called workflow can never hold more than its caller, and the repository
   # default is read-only, so without this the whole run is rejected before it
@@ -76,6 +80,7 @@ jobs:
     secrets: inherit
 
   build-windows:
+    if: ${{ !github.event.deleted }}
   # contents: write is what the called workflow's publish-release job declares.
   # A called workflow can never hold more than its caller, and the repository
   # default is read-only, so without this the whole run is rejected before it

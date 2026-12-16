@@ -384,8 +384,11 @@ before the addon it pins as an optional dependency is.
 
 Tag builds stop at an npm dry run. To publish Node.js alone, dispatch
 **Release Node.js Packages** and check **Publish to npm?**. To publish Node.js
-and WebAssembly together, dispatch **Build and Deploy** and check `isDeploy`.
-Both workflows run the six-platform Electron matrix before publishing Node.js.
+and WebAssembly to npm together, dispatch **Build and Deploy** and check
+`isDeploy`. By default this workflow also attaches Node.js, Python and
+WebAssembly packages to the GitHub Release. Clear `githubRelease` to skip
+the uploads and `includePython` to skip the Python build. Both workflows
+run the six-platform Electron matrix before publishing Node.js.
 
 Select the same tag for a manual publish to reuse its compiler cache. The build
 log reports cache hits and misses for each platform. Standalone CLI and library
