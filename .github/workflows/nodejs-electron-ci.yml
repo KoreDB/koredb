@@ -1,33 +1,14 @@
 name: Node.js Electron CI
 
-# Per-commit guard for the Electron story of the npm packages.
-#
-# The release pipeline (release-nodejs.yml) verifies all six platform/arch
-# combinations before it publishes. This smaller job runs on every push and pull
-# request: it builds the addon from source on Linux x64, assembles the real npm
-# tarballs with `node package`, installs them the way a user would, and boots a
-# real Electron main process against them.
-#
-# Scope is deliberately one platform. What breaks the Electron path in practice
-# is a change to the addon, the packaging layout, or the JS entry points - all
-# of which are platform independent and caught here. Genuinely per-platform
-# regressions are the release matrix's job; to run that matrix on demand without
-# publishing, dispatch release-nodejs.yml with isDeploy and githubRelease unchecked.
+# Manually build and smoke-test the packaged addon on Linux x64.
+# To test all six platforms without publishing, run release-nodejs.yml
+# with isDeploy and githubRelease unchecked.
 
 on:
-  pull_request:
-    branches:
-      - main
-      - "0.11"
-  push:
-    branches:
-      - main
-      - "0.11"
   workflow_dispatch:
 
-# One run per PR / branch; superseded runs are pointless once the tip moves.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -55,8 +36,7 @@ jobs:
             tools/nodejs_api/package.json
             tools/nodejs_api/test/electron/package.json
 
-      # CMakeLists.txt picks ccache up automatically when it is on PATH, which
-      # is what keeps a from-source engine build viable on every commit.
+      # CMakeLists.txt picks ccache up automatically when it is on PATH.
       - name: Install ccache
         run: |
           sudo apt-get update

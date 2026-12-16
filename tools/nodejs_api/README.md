@@ -238,15 +238,15 @@ Queries run on a libuv worker thread, so they do not block the main process even
 `test/electron` is a minimal Electron app that loads the published package and runs a
 query in the main process. Two GitHub Actions workflows drive it:
 
-* **`Node.js Electron CI`** runs on every push and pull request. It builds the addon
-  from source on Linux x64, packages it, and runs the smoke test — the fast guard on
-  the addon, the packaging layout and the JS entry points.
+* **`Node.js Electron CI`** runs only when manually dispatched. Select it in
+  GitHub Actions and click **Run workflow** to build the addon from source on
+  Linux x64, package it and run the smoke test.
 * **`Node.js Electron Test`** runs the same smoke test on all six
   platform/architecture combinations against the prebuilt release binaries. It is the
   gate the release pipeline must pass before anything is published.
 
-Both share the `.github/actions/electron-smoke-test` composite action, so what runs
-locally, on every commit, and before a release is the same sequence:
+Both workflows use the `.github/actions/electron-smoke-test` composite action.
+To run the same test locally, use the following commands.
 
 ```bash
 cd test/electron
