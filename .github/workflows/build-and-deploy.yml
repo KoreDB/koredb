@@ -79,39 +79,9 @@ jobs:
     uses: ./.github/workflows/wasm-workflow.yml
     with:
       githubRelease: ${{ inputs.githubRelease }}
-
-  deploy-wasm:
-    if: ${{ inputs.includeWasm }}
-    needs: [build-wasm]
-    runs-on: ubuntu-latest
-    env:
-      NODE_AUTH_TOKEN: ${{ secrets.NPM_JS_TOKEN }}
-    steps:
-      - uses: actions/checkout@v4
-
-      - uses: actions/download-artifact@v4
-        with:
-          name: koredb-deploy-wasm
-          path: tools/wasm
-
-      - uses: actions/setup-node@v4
-        with:
-          node-version: "22"
-          registry-url: "https://registry.npmjs.org"
-
-      - name: Show tarball contents
-        run: tar -tvf koredb-wasm.tar.gz
-        working-directory: tools/wasm
-
-      - name: Deploy to npm.js dry run
-        if: ${{ github.event.inputs.isDeploy != 'true' }}
-        run: npm publish koredb-wasm.tar.gz --access public --dry-run
-        working-directory: tools/wasm
-
-      - name: Deploy to npm.js
-        if: ${{ github.event.inputs.isDeploy == 'true' }}
-        run: npm publish koredb-wasm.tar.gz --access public --tag latest
-        working-directory: tools/wasm
+      isDeploy: ${{ inputs.isDeploy }}
+    secrets:
+      NPM_JS_TOKEN: ${{ secrets.NPM_JS_TOKEN }}
 
   deploy-rust:
     if: ${{ github.event.inputs.includeRust == 'true' }}

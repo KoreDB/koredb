@@ -382,7 +382,8 @@ node publish.js --tag latest --dry-run
 **before** the main package, so `@koredb/koredb` is never resolvable on the registry
 before the addon it pins as an optional dependency is.
 
-Tag builds stop at an npm dry run. To publish Node.js alone, dispatch
+Tag builds publish WebAssembly to npm and dry-run the Node.js packages.
+To publish Node.js alone, dispatch
 **Release Node.js Packages** and check **Publish to npm?**. To publish Node.js
 and WebAssembly to npm together, dispatch **Build and Deploy** and check
 `isDeploy`. By default this workflow also attaches Node.js, Python and

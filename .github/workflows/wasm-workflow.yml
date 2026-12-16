@@ -1,18 +1,28 @@
 name: Build WebAssembly module
 
 on:
-  # Tags attach the tested tarball to GitHub Releases. npm requires a dispatch.
+  # Version tags publish the same tested tarball to GitHub Releases and npm.
   push:
     tags:
       - "v*"
   workflow_dispatch:
     inputs:
+      isDeploy:
+        description: "Publish @koredb/koredb-wasm to npm? Leave unchecked for a dry run."
+        type: boolean
+        default: false
       githubRelease:
         description: "Attach the WebAssembly tarball to a GitHub Release?"
         type: boolean
         default: false
   workflow_call:
+    secrets:
+      NPM_JS_TOKEN:
+        required: false
     inputs:
+      isDeploy:
+        type: boolean
+        default: false
       githubRelease:
         type: boolean
         default: false
@@ -105,3 +115,55 @@ jobs:
     with:
       artifact: koredb-deploy-wasm
       files: dist/koredb-wasm.tar.gz
+
+  publish-npm:
+    needs: test-browser
+    if: ${{ github.event_name == 'push' || inputs.isDeploy }}
+    runs-on: ubuntu-24.04
+    concurrency: publish-wasm-npm-${{ github.ref }}
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: koredb-deploy-wasm
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22
+          registry-url: https://registry.npmjs.org
+
+      - name: Check package identity, release tag and npm availability
+        id: package
+        run: |
+          node --input-type=module <<'JS'
+          import { execFileSync } from 'node:child_process';
+          import { appendFileSync } from 'node:fs';
+
+          const manifest = execFileSync('tar', ['-xOzf', 'koredb-wasm.tar.gz', 'package/package.json']);
+          const { name, version } = JSON.parse(manifest);
+          if (name !== '@koredb/koredb-wasm' || !/^\d+\.\d+\.\d+(-dev\.\d+)?$/.test(version)) {
+            throw new Error(`Unexpected WASM package: ${name}@${version}`);
+          }
+          const { GITHUB_REF_TYPE, GITHUB_REF_NAME, GITHUB_OUTPUT } = process.env;
+          if (GITHUB_REF_TYPE === 'tag' && ![version, `v${version}`].includes(GITHUB_REF_NAME)) {
+            throw new Error(`Tag ${GITHUB_REF_NAME} does not match ${name}@${version}`);
+          }
+
+          const response = await fetch('https://registry.npmjs.org/@koredb%2Fkoredb-wasm');
+          if (!response.ok && response.status !== 404) {
+            throw new Error(`npm registry returned HTTP ${response.status}`);
+          }
+          if (response.ok && (await response.json()).versions[version]) {
+            console.log(`${name}@${version} is already published. Skipping npm upload.`);
+          } else {
+            const tag = version.includes('-') ? 'next' : 'latest';
+            appendFileSync(GITHUB_OUTPUT, `tag=${tag}\n`);
+          }
+          JS
+
+      - name: Publish WebAssembly to npm
+        if: ${{ steps.package.outputs.tag != '' }}
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_JS_TOKEN }}
+          DIST_TAG: ${{ steps.package.outputs.tag }}
+        run: |
+          : "${NODE_AUTH_TOKEN:?NPM_JS_TOKEN is required to publish WebAssembly}"
+          npm publish koredb-wasm.tar.gz --access public --tag "$DIST_TAG"
