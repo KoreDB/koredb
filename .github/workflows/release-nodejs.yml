@@ -1,4 +1,4 @@
-name: Release Node.js Packages
+name: Publish Node.js Packages
 
 # Builds the six prebuilt addons, assembles the npm artifacts (@koredb/koredb
 # plus one @koredb/koredb-<platform>-<arch> package per addon), verifies them

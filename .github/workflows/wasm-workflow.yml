@@ -1,4 +1,4 @@
-name: Build WebAssembly module
+name: Publish WASM Package
 
 on:
   # Version tags publish the same tested tarball to GitHub Releases and npm.

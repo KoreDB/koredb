@@ -354,7 +354,7 @@ the platform packages that were built, pinned to the exact version read from
 the root `CMakeLists.txt`, so a partial build never advertises a package that
 does not exist.
 
-The `Release Node.js Packages` GitHub Actions workflow builds all six binaries, runs
+The **Publish Node.js Packages** GitHub Actions workflow builds all six binaries, runs
 `node package`, and gates publication on the Electron smoke test. It runs automatically
 when a `v*` tag is pushed, and can also be dispatched by hand.
 
@@ -387,7 +387,7 @@ packages to npm after all six Electron tests pass. Stable releases use `latest`
 and development releases use `next`. Reruns skip already published versions
 and resume with any missing platform packages before publishing the main package.
 
-Run **Release Node.js Packages** for Node.js alone or **Build and Deploy** for
+Run **Publish Node.js Packages** for Node.js alone or **Publish Packages** for
 any combination of WebAssembly, Node.js and Python. All three are selected by
 default. Clear `includeNodejs` to skip Node.js.
 

@@ -1,4 +1,4 @@
-name: Build and Deploy
+name: Publish Packages
 
 # GitHub Release assets are independent of registry publishing. PyPI uploads
 # stay in publish-python.yml, the workflow configured for Trusted Publishing.
