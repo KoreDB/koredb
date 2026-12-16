@@ -1,5 +1,15 @@
 include_directories(${CMAKE_CURRENT_BINARY_DIR})
 
+# Batch engine sources only. Dependencies, extensions and bindings have their
+# own compile flags and stay in separate translation units.
+option(KOREDB_UNITY_BUILD "Batch engine sources to speed up release builds" OFF)
+if(KOREDB_UNITY_BUILD)
+    set(CMAKE_UNITY_BUILD ON)
+    set(CMAKE_UNITY_BUILD_BATCH_SIZE 6)
+    # Keep generated includes stable across temporary wheel build directories.
+    set(CMAKE_UNITY_BUILD_RELOCATABLE ON)
+endif()
+
 # Have to pass this down to every subdirectory, which actually adds the files.
 # This doesn't affect parent directories.
 add_compile_definitions(KOREDB_EXPORTS)
@@ -19,6 +29,17 @@ add_subdirectory(processor)
 add_subdirectory(storage)
 add_subdirectory(transaction)
 add_subdirectory(extension)
+
+if(KOREDB_UNITY_BUILD)
+    # Sorters and CSV readers reuse file-local names. The other two targets
+    # have conflicting Windows SDK declarations when combined.
+    set_target_properties(
+        koredb_processor_operator_order_by
+        koredb_processor_operator_csv_reader
+        koredb_storage_buffer_manager
+        koredb_extension
+        PROPERTIES UNITY_BUILD OFF)
+endif()
 
 add_library(koredb STATIC ${ALL_OBJECT_FILES})
 add_library(koredb_shared SHARED ${ALL_OBJECT_FILES})

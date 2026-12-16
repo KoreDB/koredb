@@ -1,3 +1,8 @@
+# Function implementations reuse file-local helper names such as bindFunc.
+if(KOREDB_UNITY_BUILD)
+    set(CMAKE_UNITY_BUILD OFF)
+endif()
+
 add_subdirectory(aggregate)
 add_subdirectory(arithmetic)
 add_subdirectory(array)

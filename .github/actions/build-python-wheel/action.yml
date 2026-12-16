@@ -46,6 +46,7 @@ runs:
           choco install make -y --no-progress
         }
         "NUM_THREADS=$env:NUMBER_OF_PROCESSORS" >> $env:GITHUB_ENV
+        "EXTRA_CMAKE_FLAGS=-DKOREDB_UNITY_BUILD=ON" >> $env:GITHUB_ENV
 
     - uses: ./.github/actions/compiler-cache
       with:

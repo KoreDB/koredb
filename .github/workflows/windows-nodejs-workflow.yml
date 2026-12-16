@@ -76,6 +76,8 @@ jobs:
 
       - name: Build Node.js native module
         shell: cmd
+        env:
+          EXTRA_CMAKE_FLAGS: -DKOREDB_UNITY_BUILD=ON
         run: make nodejs NUM_THREADS=%NUMBER_OF_PROCESSORS%
 
       - name: Report compiler cache statistics
