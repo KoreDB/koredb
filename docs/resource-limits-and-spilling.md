@@ -45,7 +45,31 @@ process, applies a Job Object private commit limit and a hard working set maximu
 checks both measured peaks. The native readers leave headroom for code and metadata
 by using a 1 MiB pool at 10 MB and a 64 MiB pool at 100 MB. The OS limits cover the
 reader process. Fixture generation, batched writes, the Python supervisor and the
-system file cache are outside those limits.
+system file cache are outside those limits in this reader-only test.
+
+### Writing and reading a database larger than 500 MB under a 100 MB process limit
+
+Use an unused database path in a scratch directory on Windows. The following command
+includes CSV generation and all writes in the limited native process. Each scan and
+database read then runs in a fresh limited process. The Python supervisor and system
+file cache remain outside the limit.
+
+```bash
+python /path/to/scripts/test-bounded-memory-windows.py /path/to/bounded_memory.exe large.db 100 --large --repeat 2
+```
+
+The writer uses one thread and a 48 MiB buffer pool. It commits 88 batches of
+131,072 indexed nodes and checkpoints each batch. The test checks that the closed
+main file alone exceeds 500,000,000 bytes. The readers use the same 48 MiB pool and
+verify all 11,534,336 rows with the same checks as the smaller fixtures.
+The test retains the database and CSV. Allow extra disk space for the temporary
+batch and shadow files during import.
+
+The buffer manager reuses the shadow file's page metadata and frame mappings
+across checkpoints. The backing file is closed and removed after each successful
+checkpoint. Memory for this metadata depends on the largest checkpoint so far.
+The pool sizes above leave room for this workload's other allocations. A different
+schema, client runtime, result size or transaction size can change that headroom.
 
 ## Motivation
 

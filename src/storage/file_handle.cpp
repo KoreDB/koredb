@@ -111,17 +111,6 @@ void FileHandle::unpinPage(page_idx_t pageIdx) {
     bm->unpin(*this, pageIdx);
 }
 
-void FileHandle::resetToZeroPagesAndPageCapacity() {
-    removePageIdxAndTruncateIfNecessary(0 /* pageIdx */);
-    if (isInMemoryMode()) {
-        for (auto i = 0u; i < numPages; i++) {
-            bm->unpin(*this, i);
-        }
-    } else {
-        fileInfo->truncate(0 /* size */);
-    }
-}
-
 uint8_t* FileHandle::getFrame(page_idx_t pageIdx) {
     KU_ASSERT(pageIdx < numPages);
     return bm->getFrame(*this, pageIdx);

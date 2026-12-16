@@ -136,8 +136,9 @@ void readStore(const fs::path& path, uint64_t limit, uint64_t rows) {
 } // namespace
 
 int main(int argc, char** argv) try {
-    check(argc == 4,
-        "Usage: bounded_memory <write|read|roundtrip|small-read|small-scan> <path> <10|100>");
+    check(argc == 4 || (argc == 5 && std::string(argv[4]) == "--large"),
+        "Usage: bounded_memory <write|read|roundtrip|small-read|small-scan> <path> <10|100> "
+        "[--large]");
     const std::string mode = argv[1];
     fs::path path = argv[2];
     if (mode == "roundtrip") {
@@ -146,28 +147,32 @@ int main(int argc, char** argv) try {
     }
     const std::string size = argv[3];
     check(size == "10" || size == "100", "Expected a decimal MB limit of 10 or 100");
+    const bool large = argc == 5;
+    check(!large || size == "100", "The large fixture requires a 100 MB budget");
     check(mode == "write" || mode == "read" || mode == "roundtrip" || mode == "small-read" ||
               mode == "small-scan",
         "Invalid operation");
     check(path.generic_string().find('\'') == std::string::npos, "Unsupported quote in path");
     const auto budget = size == "10" ? 10000000ULL : 100000000ULL;
-    const auto rows = BATCH_ROWS * (size == "10" ? 12 : 60);
+    const auto rows = BATCH_ROWS * (large ? 88 : (size == "10" ? 12 : 60));
     const fs::path source = path.string() + ".csv";
-    const auto smallPool = size == "10" ? 1ULL << 20 : 64ULL << 20;
+    // Leave headroom for the index, shadow-page metadata and native runtime.
+    const auto smallPool = large ? 48ULL << 20 : (size == "10" ? 1ULL << 20 : 64ULL << 20);
     if (mode == "small-scan") {
         check(fs::file_size(source) > 2 * budget, "Source file is too small");
         scanCSV(source, smallPool, rows);
         return 0;
     }
     if (mode == "write" || mode == "roundtrip") {
-        writeStore(path, source, budget, rows);
+        writeStore(path, source, large ? smallPool : budget, rows);
     }
     const auto fileSize = fs::file_size(path);
-    check(fileSize > (size == "10" ? 20000000ULL : 100000000ULL), "Fixture is too small");
+    const auto minBytes = large ? 500000000ULL : (size == "10" ? 20000000ULL : 100000000ULL);
+    check(fileSize > minBytes, "Fixture is too small");
     std::cout << "database_bytes=" << fileSize << '\n';
     if (mode != "write") {
         // Leave headroom for the runtime when an external process limit is applied.
-        const auto pool = mode == "small-read" ? smallPool : budget;
+        const auto pool = large || mode == "small-read" ? smallPool : budget;
         readStore(path, pool, rows);
     }
     if (mode == "roundtrip") {

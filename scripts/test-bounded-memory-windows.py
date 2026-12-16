@@ -1,7 +1,8 @@
-"""Run the native file readers under Windows commit and working set limits.
+"""Run native file operations under Windows commit and working set limits.
 
 Build bounded_memory in Release mode, create the fixture with its write command,
-then run this script with the same database path and size. Requires pywin32.
+then run this script with the same database path and size. Alternatively use
+--large with size 100 and an unused path to also limit the writer. Requires pywin32.
 """
 
 import argparse
@@ -18,7 +19,7 @@ import win32job
 import win32process
 
 
-def run_reader(exe, database, size, mode):
+def run_native(exe, database, size, mode, large):
     budget = size * 1_000_000
     job = win32job.CreateJobObject(None, "")
     level = win32job.JobObjectExtendedLimitInformation
@@ -30,7 +31,10 @@ def run_reader(exe, database, size, mode):
     win32job.SetInformationJobObject(job, level, limits)
 
     # Set both limits before the native runtime or the database can allocate.
-    command = subprocess.list2cmdline([exe, mode, database, str(size)])
+    args = [exe, mode, database, str(size)]
+    if large:
+        args.append("--large")
+    command = subprocess.list2cmdline(args)
     started = time.perf_counter()
     process, thread, _, _ = win32process.CreateProcess(
         None, command, None, None, False, win32con.CREATE_SUSPENDED,
@@ -48,7 +52,8 @@ def run_reader(exe, database, size, mode):
         ):
             raise ctypes.WinError(ctypes.get_last_error())
         win32process.ResumeThread(thread)
-        if win32event.WaitForSingleObject(process, 300_000) != win32event.WAIT_OBJECT_0:
+        timeout_ms = 1_200_000 if mode == "write" else 300_000
+        if win32event.WaitForSingleObject(process, timeout_ms) != win32event.WAIT_OBJECT_0:
             raise TimeoutError(f"{mode} timed out")
         code = win32process.GetExitCodeProcess(process)
         peak_commit = win32job.QueryInformationJobObject(job, level)["PeakProcessMemoryUsed"]
@@ -74,14 +79,21 @@ def main():
     parser.add_argument("database", type=Path)
     parser.add_argument("size", type=int, choices=[10, 100])
     parser.add_argument("--repeat", type=int, default=1)
+    parser.add_argument("--large", action="store_true",
+                        help="Create a >500 MB database under the 100 MB limit before reading it")
     args = parser.parse_args()
     if args.repeat < 1:
         parser.error("--repeat must be positive")
+    if args.large and args.size != 100:
+        parser.error("--large requires size 100")
     win32api.SetErrorMode(win32con.SEM_FAILCRITICALERRORS | win32con.SEM_NOGPFAULTERRORBOX)
+    exe = args.executable.resolve(strict=True)
+    database = args.database.resolve(strict=not args.large)
+    if args.large:
+        run_native(exe, database, args.size, "write", True)
     for _ in range(args.repeat):
         for mode in ("small-scan", "small-read"):
-            run_reader(args.executable.resolve(strict=True), args.database.resolve(strict=True),
-                       args.size, mode)
+            run_native(exe, database, args.size, mode, args.large)
 
 
 if __name__ == "__main__":

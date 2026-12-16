@@ -42,6 +42,7 @@
 #include "storage/disk_array.h"
 #include "storage/enums/residency_state.h"
 #include "storage/storage_manager.h"
+#include "storage/storage_utils.h"
 #include "storage/table/chunked_node_group.h"
 #include "storage/table/column_chunk.h"
 #include "storage/table/list_chunk_data.h"
@@ -2547,6 +2548,35 @@ public:
         return TestHelper::appendKoreDBRootPath("dataset/empty-db/");
     }
 };
+
+TEST_F(EmptyBufferManagerTest, RepeatedCheckpointsReuseShadowFrameGroups) {
+    if (inMemMode) {
+        GTEST_SKIP();
+    }
+    // Each checkpoint needs at least one shadow frame group. The database and
+    // one reusable shadow file fit in this region, but 16 distinct groups do not.
+    constexpr auto regionSize = 8ULL * StorageConstants::PAGE_GROUP_SIZE * KOREDB_PAGE_SIZE;
+    const auto path = databasePath + ".checkpoints";
+    const main::SystemConfig config{16ULL << 20, 1, true, false, regionSize};
+    {
+        main::Database db(path, config);
+        main::Connection writer(&db);
+        ASSERT_TRUE(writer.query("CREATE NODE TABLE Item(id INT64 PRIMARY KEY)")->isSuccess());
+        for (auto i = 0; i < 16; ++i) {
+            auto insert = writer.query("CREATE (:Item {id: " + std::to_string(i) + "})");
+            ASSERT_TRUE(insert->isSuccess()) << insert->getErrorMessage();
+            auto checkpoint = writer.query("CHECKPOINT");
+            ASSERT_TRUE(checkpoint->isSuccess()) << checkpoint->getErrorMessage();
+            EXPECT_FALSE(std::filesystem::exists(StorageUtils::getShadowFilePath(path)));
+        }
+    }
+    main::Database db(path, config);
+    main::Connection reader(&db);
+    auto result = reader.query("MATCH (n:Item) RETURN sum(n.id)");
+    ASSERT_TRUE(result->isSuccess()) << result->getErrorMessage();
+    ASSERT_TRUE(result->hasNext());
+    EXPECT_EQ(result->getNext()->getValue(0)->getValue<int128_t>(), 120);
+}
 
 TEST_F(EmptyBufferManagerTest, DiskArrayLoadsFullAndPartialIndexPages) {
     if (inMemMode) {

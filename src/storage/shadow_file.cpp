@@ -130,20 +130,17 @@ void ShadowFile::flushAll() const {
 
 void ShadowFile::clear(BufferManager& bm) {
     KU_ASSERT(shadowingFH);
-    // TODO(Guodong): We should remove shadow file here. This requires changes:
-    // 1. We need to make shadow file not going through BM.
-    // 2. We need to remove fileHandles held in BM, so that BM only keeps FH for the data file.
     bm.removeFilePagesFromFrames(*shadowingFH);
-    shadowingFH->resetToZeroPagesAndPageCapacity();
+    // Keep the page-state blocks and frame mappings for the next checkpoint.
+    // All frames are evicted and only the header remains logically allocated.
+    shadowingFH->getFileInfo()->truncate(0);
+    shadowingFH->numPages = 1;
     shadowPagesMap.clear();
     shadowPageRecords.clear();
-    // Reserve header page.
-    shadowingFH->addNewPage();
 }
 
 void ShadowFile::reset() {
     shadowingFH->resetFileInfo();
-    shadowingFH = nullptr;
     vfs->removeFileIfExists(shadowFilePath);
 }
 
@@ -155,6 +152,13 @@ FileHandle* ShadowFile::getOrCreateShadowingFH() {
             // Reserve the first page for the header.
             shadowingFH->addNewPage();
         }
+    } else if (!shadowingFH->getFileInfo()) {
+        // The buffer manager owns registered handles for the database lifetime.
+        // Reopen just the OS file so repeated checkpoints reuse the same handle.
+        KU_ASSERT(shadowingFH->getNumPages() == 1 && shadowPageRecords.empty());
+        shadowingFH->fileInfo =
+            vfs->openFile(shadowFilePath, FileOpenFlags{FileFlags::WRITE | FileFlags::READ_ONLY |
+                                                        FileFlags::CREATE_AND_TRUNCATE_IF_EXISTS});
     }
     return shadowingFH;
 }
