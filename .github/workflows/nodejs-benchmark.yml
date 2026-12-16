@@ -7,7 +7,7 @@ name: Node.js Benchmark
 # (bench/query-bench.js), publishing the report as an artifact.
 #
 # It is manual-dispatch only for now; wire it into a schedule or into
-# build-and-deploy.yml once a result baseline is established.
+# publish-packages.yml once a result baseline is established.
 
 on:
   workflow_dispatch:

@@ -1,4 +1,4 @@
-# Reusable workflow. Called by build-and-deploy.yml (includeExtensions).
+# Reusable workflow. Called by publish-packages.yml (includeExtensions).
 name: Build and Deploy Extensions
 
 on: 

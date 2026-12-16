@@ -48,7 +48,7 @@ jobs:
     if: ${{ inputs.includeNodejs }}
     permissions:
       contents: write
-    uses: ./.github/workflows/release-nodejs.yml
+    uses: ./.github/workflows/publish-nodejs.yml
     with:
       githubRelease: ${{ inputs.githubRelease }}
       isDeploy: ${{ inputs.isDeploy }}
@@ -88,7 +88,7 @@ jobs:
     if: ${{ inputs.includeWasm }}
     permissions:
       contents: write
-    uses: ./.github/workflows/wasm-workflow.yml
+    uses: ./.github/workflows/publish-wasm.yml
     with:
       githubRelease: ${{ inputs.githubRelease }}
       isDeploy: ${{ inputs.isDeploy }}

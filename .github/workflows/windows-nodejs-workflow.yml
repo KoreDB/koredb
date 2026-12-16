@@ -1,4 +1,4 @@
-# Reusable workflow. Called by release-nodejs.yml to build the Windows Node.js addon.
+# Reusable workflow. Called by publish-nodejs.yml to build the Windows Node.js addon.
 name: Build Windows Node.js Module
 
 on:

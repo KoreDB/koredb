@@ -1,7 +1,7 @@
 name: Node.js Electron CI
 
 # Manually build and smoke-test the packaged addon on Linux x64.
-# To test all six platforms without publishing, run release-nodejs.yml
+# To test all six platforms without publishing, run publish-nodejs.yml
 # with isDeploy and githubRelease unchecked.
 
 on:

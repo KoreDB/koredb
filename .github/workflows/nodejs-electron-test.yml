@@ -7,7 +7,7 @@ name: Node.js Electron Test
 # guard that keeps that assumption honest. It also checks that the split
 # main-package / per-platform-addon-package layout resolves the way it must.
 #
-# release-nodejs.yml requires this matrix to pass before publishing.
+# publish-nodejs.yml requires this matrix to pass before publishing.
 # The manual nodejs-electron-ci.yml builds from source on Linux x64 only.
 # Both workflows share .github/actions/electron-smoke-test.
 
